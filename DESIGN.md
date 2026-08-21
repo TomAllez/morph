@@ -418,7 +418,7 @@ unambiguously who is listening. Unfocused, you're talking to the project.
 ### Who builds a panel, and how it goes live
 
 **A subagent builds it — never the conversation agent.** The conversation agent
-decides a panel would help and calls `create_panel(intent)`; a separate builder
+decides a panel would help and calls `create_panel(brief)`; a separate builder
 session owns that panel's directory and its transcript. Three reasons this
 delegation is structural rather than tidiness:
 
@@ -429,11 +429,47 @@ delegation is structural rather than tidiness:
 - Per-panel transcripts (above) require a separate session anyway. Delegation is
   what makes "talk to this panel" resume the right history.
 
-**The builder's first move is to look, not to write.** A build begins with
-`search_library(intent)`, and only reaches for a blank file if nothing fits:
+**The builder cannot ask you anything.** That is the price of the delegation
+above: a separate session with its own tools has no route back to the person who
+wanted the panel. It gets one brief and spends a minute on it. So the brief earns
+more scrutiny than a sentence of intent, and `create_panel` takes it in parts:
+
+| Field | Why it is its own field |
+|---|---|
+| `shows` | The view, and what it is of. |
+| `source` | Where the data comes from. The load-bearing one: it cannot be filled without either asking or inventing. |
+| `interactions` | What the user can do to it, or that it is read-only. |
+| `unresolved` | What was asked and left open — where inventing has to be admitted. |
+
+A single free-text `intent` was the earlier shape, and it accepts vagueness
+silently because a paragraph always parses. Separate fields do not. The schema is
+the floor, and it fails at the point where a question was skipped rather than a
+minute later, on screen, pointed at the wrong file.
+
+**So the conversation agent interviews first.** This is the one place the shell
+deliberately slows down. Settle what goes on screen, where its data comes from
+and what can be done to it — asking only what is not already in the conversation
+or readable in the project, since reading is free and a question is not. Then
+invite anything else and wait for an actual go-ahead.
+
+With an escape hatch that matters as much as the gate: **"just build it" ends the
+questions.** What is still open goes to `unresolved`, the builder chooses, and the
+brief marks the choice as *given to it* rather than instructed — so a guess can be
+visible in the panel instead of passing as fact. Panels are refined by talking to
+them and every version is kept, so a good guess that ships beats a fourth
+question. An agent that stalls is a worse failure than a panel that needs one
+revision.
+
+Revisions are deliberately not gated. Pressing Edit means the panel is already on
+screen and you are describing what is wrong with it, so the context an interview
+would recover is in front of both of you.
+
+**The builder's first move is to look, not to write.** A build begins with a
+`search_library` query drawn from the brief, and only reaches for a blank file if
+nothing fits:
 
 ```
-create_panel(intent)
+create_panel(brief)
       │
       ├── search_library ──▶ match? ──▶ fork_template ──▶ adapt to this project
       │                        │
@@ -1193,3 +1229,12 @@ Not blocking, but worth settling before the code hardens around a guess:
     model is in-process and does not transfer, so a Python server would need OS
     sandboxing to reach the same guarantee. Deferred, not dismissed; rung 1 with
     pyodide covers more of this than it first appears.
+
+11. **How much to ask.** The brief's required fields are enforced, but *how many
+    questions they cost* is calibrated in prose — "one short round", "read first,
+    ask second" — and that is a guess only real conversations can check. Ask too
+    little and a build burns a minute on the wrong file; ask too much and the
+    agent reads as a form standing between you and the work. The useful signal is
+    `unresolved` itself: almost always empty means the interview is longer than it
+    needs to be, almost always full means the schema is demanding things nobody
+    knows that early. Watch it before touching the wording.
