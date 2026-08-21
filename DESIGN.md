@@ -107,6 +107,7 @@ gating, layout, reload, MCP exposure — is the host's job, not the panel's.
 {
   "id": "revenue-grid",
   "title": "Revenue grid",
+  "icon": "table",           // how it is found again once closed — §7
   "contract": 1,
   "entry": "panel.js",
 
@@ -483,6 +484,8 @@ concrete rules rather than a vibe:
 - **User overrides are permanent.** Pin, resize, or move a panel and the layout
   engine treats that as fixed. It arranges around your decisions, never over
   them.
+- **Closing is not deleting.** A closed panel keeps its position, its state and
+  its transcript. It leaves the arrangement, not the project.
 - **Reopening a project reopens what you left**, not what the agent would
   currently prefer.
 
@@ -490,6 +493,58 @@ The layout engine takes each panel's declared size and slot hints plus current
 relevance and produces an arrangement — but always subject to the overrides
 above. Layouts persist in the project, so a workspace you shaped is a workspace
 you get back.
+
+### The dock: what exists, versus what you can see
+
+The layout is the **open** set; the panels directory is the **full** set. The
+dock is the difference — a thin icon rail on the left edge listing every panel
+the project has, whether or not it is on the canvas. Click to close, click again
+to get it back where you left it.
+
+Rule four means nothing without a way back. Lacking one, the only route to a
+closed panel is asking for it again — and you get a *second* panel, because
+`revenue-grid` is taken and the builder starts from nothing. Everything the close
+preserved sits on disk, unreachable. So the dock is not a convenience bolted onto
+closing; it is the half that makes closing safe to offer.
+
+**Crawled, not accumulated.** The dock rescans the directory rather than tracking
+what this session happened to see. A scan cannot drift from what is actually
+there and an index eventually does — and it means a panel that arrived in a `git
+pull`, or one the agent wrote while you were reading something else, appears
+because it *is* there, not because something remembered to announce it.
+
+The left edge specifically: the composer sits along the bottom and the transcript
+rises up the middle, so the left rail is the one edge clear of both. A dock that
+overlapped the chat would break the first rule to satisfy the fourth.
+
+Two consequences worth stating. Closing a panel does not cancel a build in
+flight — the work carries on, and the dock is then the only place that can tell
+you so, which is what a pulsing icon means. The agent side is stricter: a closed
+panel has no frame, so an action call has nowhere to land. `call_panel_action`
+refuses it and says the panel is closed (§10) rather than reporting success into
+nothing.
+
+### The icon: declared by the builder
+
+The dock draws `manifest.json`'s `icon`, and the **builder** sets it — not the
+shell, and not you. The asymmetry with `title` is the whole point: a title is
+chosen *before* the work, when the panel is still a request, while an icon
+describes what the panel turned out to **be**, which only the finished panel
+knows. So a generated panel opens as a neutral placeholder and resolves into its
+real glyph when the build declares one — you watch it settle.
+
+The vocabulary is a **closed list** of 76 names, shared by the builder's
+validation and the renderer, and a name outside it is rejected at build time.
+That is a bundling constraint rather than taste: a name→component lookup at
+runtime is opaque to the bundler, so an open vocabulary means the entire icon
+library survives tree-shaking. Measured here — the curated list costs **26 kB**
+minified against **742 kB** for all of lucide, so the closed set is worth ~29×.
+It also leaves a small enough menu to choose well from.
+
+Choose for what a panel *is*, not what it is about. A table of earthquakes is a
+table; a map of them is a map; a chart of them over time is a chart. The dock is
+read at a glance, so the shape of the tool is the signal worth spending the
+glyph on.
 
 ## 8. On-disk shape
 
@@ -506,7 +561,7 @@ myproject/
     conversation/
       thread.jsonl            # the main chat, appended one line per message
     layouts/
-      default.json            # arrangement, pins, user overrides
+      default.json            # arrangement, pins, overrides, and what you closed
     panels/
       revenue-grid/
         manifest.json         # the contract declaration
@@ -648,13 +703,22 @@ everywhere, nicer where supported.
 
 | Tool | Returns |
 |---|---|
-| `list_panels()` | Every panel — id, title, declared actions, current state, and whether its builder has finished |
-| `call_panel_action(id, name, args)` | Confirmation, after checking the action against the manifest |
+| `list_panels()` | Every panel — id, title, declared actions, current state, whether its builder has finished, and whether it is open |
+| `call_panel_action(id, name, args)` | Confirmation, after checking the action against the manifest — or a refusal if the panel is closed |
 
 `describe_panel` folded into `list_panels`: with a handful of panels the whole
 surface is smaller than the round-trip needed to ask about one, and one tool
 call means the agent cannot act on a stale list. It splits back out the moment a
 workspace holds enough panels for that to stop being true.
+
+**Every panel, not just the open ones**, which inverts the row above — and the
+`open` flag is what pays for the inversion. The agent's useful question is "what
+tools does this workspace have", and a closed panel is still one of them; hiding
+it would make the agent rebuild what already exists. But the flag has to travel
+with the list, because a closed panel has no frame and an action call on it lands
+nowhere. Before it existed, `call_panel_action` on a closed panel reported
+success into the void — the dock (§7) is what turned that from a rare accident
+into something worth fixing, by making closing a routine act.
 
 `read_panel_resource` is not built. Panels publish nothing yet, so `state.json`
 rides along in `list_panels` instead — enough for "what is it showing", and
