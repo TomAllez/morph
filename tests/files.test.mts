@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, writeFile, readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { freeName, safeName } from '../src/main/fileNaming.ts'
+import { withAttachments, type AttachedFile } from '../src/shared/files.ts'
 
 let failures = 0
 const check = (label: string, actual: unknown, expected: unknown): void => {
@@ -35,6 +36,41 @@ check('extensionless names still suffix', await freeName(dir, 'notes'), 'notes-2
 
 check('the original is untouched', await readFile(join(dir, 'data.csv'), 'utf8'), 'original')
 check('nothing extra was created', (await readdir(dir)).sort(), ['data-2.csv', 'data.csv', 'notes'])
+
+/* ------------------------------------------------- staging and sending ---- */
+
+// Dropping stages rather than sends, so by the time a message is composed the
+// user has had their say. These are the rules for what that message looks like.
+const csv: AttachedFile = { name: 'data.csv', relativePath: 'data.csv', bytes: 2048 }
+const stl: AttachedFile = { name: 'model.stl', relativePath: 'model.stl', bytes: 1024 * 1024 }
+
+check('nothing staged leaves the draft alone', withAttachments('hello', []), 'hello')
+
+// The instruction leads. The agent reads top-down, and what the user wants is
+// the part that should not be buried under a file listing.
+check(
+  'the words come first, the file list second',
+  withAttachments('plot revenue by month', [csv]),
+  'plot revenue by month\n\nAttached file:\n- data.csv (2.0 kB)',
+)
+
+// Dropping a file and pressing Enter with no note is a complete thought — this
+// is the old send-on-drop behaviour, kept as the empty case rather than removed.
+check(
+  'an empty draft still sends the announcement',
+  withAttachments('', [csv]),
+  'Attached file:\n- data.csv (2.0 kB)',
+)
+
+check(
+  'several files are counted and listed',
+  withAttachments('compare these', [csv, stl]),
+  'compare these\n\nAttached 2 files:\n- data.csv (2.0 kB)\n- model.stl (1.0 MB)',
+)
+
+// Paths are relative to the project root, which is where dropped files land, so
+// what the agent is handed is exactly what usePanelFile takes.
+check('the path is root-relative, with no prefix to strip', csv.relativePath, 'data.csv')
 
 console.log(failures === 0 ? '\nall passed' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

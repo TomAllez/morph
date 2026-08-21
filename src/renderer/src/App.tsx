@@ -18,7 +18,7 @@ import {
 import { invokePanelAction } from '@/panelBus'
 import { useChatAttention } from '@/useChatAttention'
 import { useFileDrop } from '@/useFileDrop'
-import { formatBytes } from '@shared/files'
+import { withAttachments, type AttachedFile } from '@shared/files'
 import type { AgentEvent } from '@shared/agent'
 import type { StoredMessage } from '@shared/conversation'
 import { LAYOUT_SCHEMA_VERSION, type PanelPlacement } from '@shared/layout'
@@ -39,9 +39,26 @@ const DOCK_TRANSITION_MS = 500
 const PANEL_COMMAND = /^\/panel\b\s*(.*)$/
 const SETTINGS_COMMAND = /^\/settings\b\s*$/
 
+/**
+ * Adding files is the one call here that can genuinely fail — main refuses a
+ * folder that is no longer a project, which happens if it moved or lost its
+ * `.layers/` while open. The workspace has no error surface yet, so this at
+ * least keeps it out of the unhandled-rejection channel and somewhere a
+ * bug report can quote. A failure shows as no chip appearing.
+ */
+function reportAttachFailure(error: unknown): void {
+  console.error('Could not add files:', error)
+}
+
 export function App(): React.JSX.Element {
   const [project, setProject] = useState<Project | null>(null)
   const [messages, setMessages] = useState<readonly StoredMessage[]>([])
+  /**
+   * Dropped, copied into the project, and waiting on a message to go with them.
+   * Held here rather than in the composer because the drop listener is
+   * window-wide: you can drop on the canvas, and the composer still learns of it.
+   */
+  const [staged, setStaged] = useState<readonly AttachedFile[]>([])
   const [panels, setPanels] = useState<readonly PanelPlacement[]>([])
   /**
    * Panels closed but remembered — kept so reopening restores the arrangement
@@ -167,6 +184,13 @@ export function App(): React.JSX.Element {
       cancelled = true
     }
   }, [project, refreshCatalog])
+
+  // Staged paths are relative to the project they were dropped into, so they
+  // cannot survive a switch. Keyed on the path alone: this must not fire when the
+  // same project merely reloads, or a switch would quietly eat a staged file.
+  useEffect(() => {
+    setStaged([])
+  }, [project?.path])
 
   // Persist arrangement, debounced so a drag is one write rather than dozens.
   useEffect(() => {
@@ -387,26 +411,52 @@ export function App(): React.JSX.Element {
         return
       }
 
+      // Commands are consumed above, so anything staged is still staged: a
+      // `/panel` typed while a file waits is a detour, not the message about it.
+      const body = withAttachments(text, staged)
+      if (body === '') return
+
       const message: StoredMessage = {
         id: crypto.randomUUID(),
         role: 'user',
-        text,
+        text: body,
         at: new Date().toISOString(),
       }
       setMessages((previous) => [...previous, message])
       void window.layers.conversation.append(project.path, message)
-      void window.layers.agent.send(project.path, text)
+      void window.layers.agent.send(project.path, body)
+      setStaged([])
       // Sending is the other deliberate act that brings the conversation back.
       wakeChat()
     },
-    [project, spawnPanel, wakeChat],
+    [project, spawnPanel, staged, wakeChat],
   )
 
   /**
-   * Dropped files are copied into the project, then announced in the
-   * conversation as an ordinary turn — so the agent learns they exist and can
-   * act on them, and the paths stay visible to you rather than being implicit.
+   * Files that have arrived are copied into the project and *staged* on the
+   * composer — they do not send.
+   *
+   * A file almost always arrives with something to say about it: which column
+   * matters, what to plot, what it is for. Sending on arrival spent the turn
+   * before you could say any of it, so the first thing the agent did was guess,
+   * and the useful instruction came second — after a panel had already been built
+   * against the guess. Staging costs one keystroke and buys the intent.
+   *
+   * The copy still happens now rather than at send: putting a file into a project
+   * means "put this here", which is true whether or not a message follows.
    */
+  const stage = useCallback(
+    (attached: readonly AttachedFile[]) => {
+      if (attached.length === 0) return
+      // Plain append needs no de-duplication: attachment never reuses a name, so
+      // adding the same file twice yields `data.csv` and `data-2.csv`.
+      setStaged((previous) => [...previous, ...attached])
+      // Brings the conversation back if it had faded, so the chips are visible.
+      wakeChat()
+    },
+    [wakeChat],
+  )
+
   const handleDrop = useCallback(
     async (dropped: File[]) => {
       const open = projectRef.current
@@ -415,20 +465,30 @@ export function App(): React.JSX.Element {
       const paths = dropped.map((file) => window.layers.files.pathFor(file)).filter((p) => p !== '')
       if (paths.length === 0) return
 
-      const attached = await window.layers.files.attach(open.path, paths)
-      if (attached.length === 0) return
-
-      const summary = attached
-        .map((file) => `- ${file.relativePath} (${formatBytes(file.bytes)})`)
-        .join('\n')
-      handleSend(
-        `${attached.length === 1 ? 'Added a file' : `Added ${String(attached.length)} files`} to the project:\n${summary}`,
-      )
+      stage(await window.layers.files.attach(open.path, paths))
     },
-    [handleSend],
+    [stage],
   )
 
-  const { dragging } = useFileDrop((files) => void handleDrop(files))
+  /**
+   * The other way in. Dropping only works for a file already on screen, and the
+   * one you want is usually somewhere you have to go and look for.
+   */
+  const handlePick = useCallback(async () => {
+    const open = projectRef.current
+    if (open === null) return
+    stage(await window.layers.files.pick(open.path))
+  }, [stage])
+
+  const handleUnstage = useCallback((relativePath: string) => {
+    // Only unstages. The file stays in the project — it was copied there on
+    // drop, and quietly deleting from someone's folder is not an undo.
+    setStaged((previous) => previous.filter((file) => file.relativePath !== relativePath))
+  }, [])
+
+  const { dragging } = useFileDrop((files) => {
+    handleDrop(files).catch(reportAttachFailure)
+  })
 
   // The panel's own build conversation, reloaded whenever it rebuilds.
   useEffect(() => {
@@ -530,14 +590,7 @@ export function App(): React.JSX.Element {
 
   if (restoring || project === null) {
     return (
-      <Workspace
-        docked={false}
-        above={null}
-        dimmed
-        panels={null}
-        canvasRef={canvasRef}
-        chatRef={chatRef}
-      >
+      <Workspace docked={false} above={null} panels={null} canvasRef={canvasRef} chatRef={chatRef}>
         {restoring ? null : <ProjectGate onOpen={setProject} />}
       </Workspace>
     )
@@ -555,7 +608,6 @@ export function App(): React.JSX.Element {
             contentRef={transcriptRef}
           />
         }
-        dimmed={!chatAwake}
         canvasRef={canvasRef}
         chatRef={chatRef}
         dock={
@@ -589,6 +641,11 @@ export function App(): React.JSX.Element {
         <Chat
           project={project}
           busy={streaming !== null}
+          attachments={staged}
+          onUnstage={handleUnstage}
+          onPick={() => {
+            handlePick().catch(reportAttachFailure)
+          }}
           onCancel={() => void window.layers.agent.cancel(project.path)}
           onSend={handleSend}
         />
@@ -597,8 +654,11 @@ export function App(): React.JSX.Element {
           and do not always respect stacking as politely as you would hope. */}
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-canvas/60">
-          <div className="rounded-2xl border border-dashed border-border-strong bg-raised px-6 py-4 text-sm">
+          <div className="rounded-2xl border border-dashed border-border-strong bg-raised px-6 py-4 text-center text-sm">
             Drop to add to <span className="text-muted">{project.name}</span>
+            {/* Says what happens next, because the previous behaviour was to
+                send immediately and the habit is worth correcting explicitly. */}
+            <div className="mt-0.5 text-xs text-muted">then say what you want done with it</div>
           </div>
         </div>
       )}

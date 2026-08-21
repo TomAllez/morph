@@ -2,7 +2,7 @@ import type { AgentEvent } from './agent'
 import type { StoredMessage } from './conversation'
 import type { AttachedFile } from './files'
 
-/** Files dropped into the conversation and copied into the project. */
+/** Files brought into the conversation and copied into the project. */
 export interface FilesBridge {
   /**
    * The real path behind a dropped `File`. `File.path` was removed in Electron
@@ -10,6 +10,16 @@ export interface FilesBridge {
    */
   pathFor(file: File): string
   attach(projectPath: string, paths: readonly string[]): Promise<readonly AttachedFile[]>
+  /**
+   * Native file picker, then the same copy `attach` does — so browsing to a file
+   * and dropping it land in exactly the same place. Empty if dismissed.
+   *
+   * Picks *and* attaches in one call, unlike `projects.browse`, which only fills
+   * the composer. The difference is what confirmation means: choosing a folder to
+   * link is a decision worth showing the verb for first, whereas choosing files
+   * in a dialog titled "Add files" already *is* the confirmation.
+   */
+  pick(projectPath: string): Promise<readonly AttachedFile[]>
 }
 
 /** Talking to the agent. Events are ours, not any provider's (DESIGN §9). */

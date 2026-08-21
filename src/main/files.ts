@@ -1,5 +1,5 @@
-import { ipcMain } from 'electron'
-import { copyFile, mkdir, stat } from 'node:fs/promises'
+import { dialog, ipcMain, type BrowserWindow, type OpenDialogOptions } from 'electron'
+import { copyFile, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { FILES_CHANNELS, type AttachedFile } from '../shared/files'
 import { freeName, safeName } from './fileNaming'
@@ -11,11 +11,16 @@ import { workspacePaths } from './workspace'
  * Copied rather than referenced: a project should still work after the original
  * is moved, renamed, or deleted, and a panel built against a path outside the
  * project would break the moment it is opened on another machine.
+ *
+ * They land at the project root, beside whatever else the work is made of, so
+ * the folder reads the same in a file manager as it does to a panel.
  */
 
 export async function attachFiles(project: string, paths: string[]): Promise<AttachedFile[]> {
+  // The project root, which `openProject` has already created. Deliberately not
+  // mkdir'd here: if the folder has since been deleted, the copy below should
+  // fail and the drop be skipped, not silently resurrect an empty project.
   const directory = workspacePaths.files(project)
-  await mkdir(directory, { recursive: true })
 
   const attached: AttachedFile[] = []
   for (const source of paths) {
@@ -47,12 +52,63 @@ export async function attachFiles(project: string, paths: string[]): Promise<Att
   return attached
 }
 
-export function registerFilesIpc(): void {
+/**
+ * The same arrival, reached by browsing instead of dragging.
+ *
+ * Dropping is only convenient when the file is already on screen; anything you
+ * have to go and find needs a picker. Both funnel into `attachFiles`, so the
+ * copy, the renaming rules and the resulting paths cannot drift apart.
+ */
+export async function pickFiles(
+  project: string,
+  parent: BrowserWindow | null,
+): Promise<AttachedFile[]> {
+  const options: OpenDialogOptions = {
+    title: 'Add files to the project',
+    // Files only, and no `openDirectory`: a folder drop is refused for the same
+    // reason — picking one should not pull an unbounded tree into the project.
+    properties: ['openFile', 'multiSelections'],
+    buttonLabel: 'Add',
+  }
+  // No `defaultPath`: the OS reopens wherever you were last, which is a better
+  // guess than the project folder — the point is to bring something in.
+  const result =
+    parent === null
+      ? await dialog.showOpenDialog(options)
+      : await dialog.showOpenDialog(parent, options)
+
+  if (result.canceled) return []
+  return attachFiles(project, result.filePaths)
+}
+
+/**
+ * Both handlers copy into whatever folder they are handed, so the folder has to
+ * be a project. Checked here rather than trusted: these are the only calls in
+ * the app that write outside `.layers/`, and a renderer holding a stale path
+ * would otherwise scatter copies into an unrelated directory.
+ */
+async function requireProject(value: unknown): Promise<string> {
+  if (typeof value !== 'string' || value.includes('\0')) {
+    throw new Error('project path must be a string')
+  }
+  try {
+    if ((await stat(workspacePaths.root(value))).isDirectory()) return value
+  } catch {
+    /* Fall through to the same refusal as a path that is not a project. */
+  }
+  throw new Error('not a Layers project')
+}
+
+export function registerFilesIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle(FILES_CHANNELS.attach, async (_event, project: unknown, paths: unknown) => {
-    if (typeof project !== 'string') throw new Error('project must be a string')
+    const target = await requireProject(project)
     if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string')) {
       throw new Error('paths must be strings')
     }
-    return attachFiles(project, paths as string[])
+    return attachFiles(target, paths as string[])
   })
+
+  ipcMain.handle(FILES_CHANNELS.pick, async (_event, project: unknown) =>
+    pickFiles(await requireProject(project), getWindow()),
+  )
 }

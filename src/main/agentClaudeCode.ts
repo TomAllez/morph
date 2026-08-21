@@ -2,6 +2,7 @@ import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { AgentEvent } from '../shared/agent'
 import type { Submission } from './library'
+import type { PanelBrief } from './panelBuilder'
 import type { PanelSummary } from './panelCatalog'
 
 /**
@@ -34,7 +35,7 @@ export interface TurnOutcome {
  * provider-agnostic.
  */
 export interface AgentActions {
-  createPanel(title: string, intent: string): Promise<{ id: string }>
+  createPanel(title: string, brief: PanelBrief): Promise<{ id: string }>
   /** What is on the canvas, with what each panel declared and its current state. */
   listPanels(): Promise<readonly PanelSummary[]>
   /** Invoke a declared action. Rejects anything the panel did not declare. */
@@ -55,6 +56,23 @@ const SYSTEM_PROMPT = [
   'Reach for it when a view would answer better than prose: something to see,',
   'arrange, compare, or manipulate. Do not create a panel for a question that a',
   'sentence answers.',
+  '',
+  'BEFORE YOU BUILD',
+  'A build takes about a minute and the builder cannot ask you anything, so it',
+  'gets one brief and no chance to check. Settle three things first: what goes on',
+  'screen, where its data comes from, and what the user can do to it.',
+  '',
+  'Ask about whatever you cannot already answer — one short round of real',
+  'questions, not an interrogation, and never a question whose answer is already',
+  'in the conversation or in a file you can read. Read first, ask second. Then',
+  'invite anything else they want in it, and wait for a clear go-ahead before',
+  'calling create_panel.',
+  '',
+  'Honour impatience. "Just build it", "you decide", "whatever you think" or a',
+  'visibly bored answer ends the questions immediately: put what is still open in',
+  '"unresolved", make your best guess, and build. A panel is refined by talking to',
+  'it and every version is kept, so a good guess that ships beats a fourth',
+  'question. Stalling is a worse failure than a panel that needs one revision.',
   '',
   'You can also drive the panels already on the canvas. list_panels shows what is',
   'open, what each one declared it can do, and its current state; call_panel_action',
@@ -79,8 +97,10 @@ const SYSTEM_PROMPT = [
   'submitted — never that it is available.',
   '',
   'You can read the project: Read, Glob and Grep, rooted at the project folder.',
-  'Files the user drops into the conversation are copied to .layers/files/ — go',
-  'and look at them rather than saying you cannot see them.',
+  'Files the user drops into the conversation are copied to the project root,',
+  'under their own names, beside whatever else is there — go and look at them',
+  'rather than saying you cannot see them. Layers keeps its own state in',
+  '.layers/; everything outside it is the user\'s.',
   '',
   'You cannot write, edit, run commands, or browse the web. Do not claim',
   'otherwise or narrate actions you are not taking. Prefer short replies.',
@@ -143,15 +163,41 @@ export async function runTurn(
       tools: [
         tool(
           'create_panel',
-          'Create a panel in the workspace. Returns immediately; a separate builder writes it.',
+          'Create a panel in the workspace. Returns immediately; a separate builder writes it. Only once you know what it should be and the user has said to go ahead.',
           {
             title: z.string().describe('Short label for the panel header.'),
-            intent: z
+            shows: z
               .string()
-              .describe('What the panel should show or let the user do. Be specific.'),
+              .describe(
+                'The view, and what it is of. Specific: "a sortable table of the rows in sales.csv", not "the data".',
+              ),
+            source: z
+              .string()
+              .describe(
+                'Where the data comes from: a file in the project, a path the user gave you, an API, or "none yet" if there genuinely is none. Ask rather than assume — a panel pointed at the wrong file looks like it works.',
+              ),
+            interactions: z
+              .string()
+              .describe(
+                'What the user can do to it — sort, filter, select, edit, draw — or "read-only" if nothing.',
+              ),
+            unresolved: z
+              .string()
+              .optional()
+              .describe(
+                'Anything you asked about that the user left open or told you to decide. The builder will choose; this is the record that it chose rather than knew.',
+              ),
           },
-          async ({ title, intent }) => {
-            const { id } = await actions.createPanel(title, intent)
+          async ({ title, shows, source, interactions, unresolved }) => {
+            // Spread out rather than rested: `exactOptionalPropertyTypes` draws a
+            // line between "absent" and "present and undefined", and a rest
+            // object lands on the wrong side of it.
+            const { id } = await actions.createPanel(title, {
+              shows,
+              source,
+              interactions,
+              ...(unresolved === undefined ? {} : { unresolved }),
+            })
             return {
               content: [
                 { type: 'text', text: `Panel "${title}" created (${id}) and is being built.` },

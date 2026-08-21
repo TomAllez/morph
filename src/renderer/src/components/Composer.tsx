@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 
 const MAX_HEIGHT_PX = 200
 
@@ -8,8 +14,19 @@ interface ComposerProps {
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   readonly placeholder: string
   readonly ariaLabel: string
+  /**
+   * Rendered inside the composer surface, above the input — for what the message
+   * carries but is not typed, like staged attachments. Inside rather than above
+   * so it reads as part of the draft, and leaves with it when the draft is sent.
+   */
+  readonly header?: ReactNode
   /** Rendered inside the composer surface, under a hairline. */
   readonly footer: ReactNode
+  /**
+   * Exposes the input so a caller can take focus — dropping a file needs to land
+   * the cursor here, and `autoFocus` only fires on mount.
+   */
+  readonly inputRef?: RefObject<HTMLTextAreaElement | null>
 }
 
 /**
@@ -22,9 +39,12 @@ export function Composer({
   onKeyDown,
   placeholder,
   ariaLabel,
+  header,
   footer,
+  inputRef,
 }: ComposerProps): React.JSX.Element {
-  const textarea = useRef<HTMLTextAreaElement>(null)
+  const own = useRef<HTMLTextAreaElement>(null)
+  const textarea = inputRef ?? own
 
   // Grow with the content up to a ceiling, then scroll internally.
   useLayoutEffect(() => {
@@ -41,6 +61,7 @@ export function Composer({
                    shadow-[0_1px_2px_var(--shadow),0_12px_32px_-16px_var(--shadow)]
                    focus-within:border-border-strong"
       >
+        {header}
         <textarea
           ref={textarea}
           rows={1}

@@ -61,11 +61,18 @@ THE FILE
 
 DATA
 - NEVER paste a dataset into the panel. Read it at runtime:
-    const { text, error, loading } = usePanelFile('.layers/files/data.csv')
+    const { text, error, loading } = usePanelFile('data.csv')
   The path is relative to the project root. Parse the text inside the panel.
+- Project files live at the project root, alongside everything else the work is
+  made of — not in a special folder. Files the user dropped into the
+  conversation are there too, under their own names.
+- Use the ACTUAL path of a file that exists. Glob or read the top-level listing
+  above and use what you find. Never guess a filename, and never try a list of
+  candidates hoping one resolves — a panel pointed at nothing looks identical to
+  a broken one.
 - For anything that is NOT text — meshes, images, archives, any binary format —
   use usePanelBytes, which returns a Uint8Array:
-    const { bytes, error, loading } = usePanelBytes('.layers/files/model.stl')
+    const { bytes, error, loading } = usePanelBytes('model.stl')
     const view = new DataView(bytes.buffer)
   usePanelFile decodes as utf8, and utf8 decoding does not fail on binary: it
   replaces every invalid byte silently, so you get a string that looks fine and
@@ -167,18 +174,79 @@ WORKING
 
 /** Enough of the project's shape to orient, without dumping a whole tree. */
 const NOISE = new Set(['node_modules', '.git', 'dist', 'out', '.next', 'build', '.venv'])
+const TOP_LEVEL_LIMIT = 40
 
+/**
+ * The project root, which is where the user's files are — so this listing is the
+ * builder's first look at the data, not just scenery. Two consequences follow.
+ *
+ * Sorted, because `readdir` order is filesystem order: an unsorted listing means
+ * the same project can present its files differently between builds, and a file
+ * that appears and disappears is worse than one that is reliably absent.
+ *
+ * Truncation is announced rather than silent. A cut-off list that looks complete
+ * is how a builder concludes a file is not there and writes a panel pointed at
+ * nothing; told the list is partial, it can Glob for what it actually needs.
+ */
 async function topLevel(project: string): Promise<string> {
   try {
     const entries = await readdir(project, { withFileTypes: true })
-    const names = entries
+    const kept = entries
       .filter((entry) => !NOISE.has(entry.name))
-      .slice(0, 40)
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const names = kept
+      .slice(0, TOP_LEVEL_LIMIT)
       .map((entry) => `    ${entry.name}${entry.isDirectory() ? '/' : ''}`)
-    return names.length === 0 ? '    (empty)' : names.join('\n')
+    if (names.length === 0) return '    (empty)'
+    if (kept.length > names.length) {
+      names.push(`    … and ${String(kept.length - names.length)} more — Glob for anything you expect but cannot see here`)
+    }
+    return names.join('\n')
   } catch {
     return '    (unreadable)'
   }
+}
+
+/**
+ * What the conversation agent has to know before a builder is worth starting.
+ *
+ * Four fields rather than one paragraph, because a paragraph accepts vagueness
+ * silently. `source` is the load-bearing one: it cannot be filled without either
+ * asking the user or inventing something, and `unresolved` is where inventing
+ * has to be admitted. A build costs the better part of a minute, so the cheapest
+ * place to discover that nobody said which file is before it starts.
+ */
+export interface PanelBrief {
+  /** The view, and what it is of. */
+  readonly shows: string
+  /** Where the data comes from — a file, a path, an API, or nothing yet. */
+  readonly source: string
+  /** What the user can do to it, or that it is read-only. */
+  readonly interactions: string
+  /** Asked about and left to the builder's judgement. */
+  readonly unresolved?: string
+}
+
+/**
+ * The brief as the builder reads it. Composed here rather than in the provider
+ * because how a builder is briefed is this module's business, and `agent.ts`
+ * should stay a pass-through.
+ *
+ * `unresolved` is labelled as open rather than folded in with the rest: a
+ * builder that knows which parts were decided for it can say so in the panel,
+ * instead of presenting a guess with the same confidence as an instruction.
+ */
+export function briefText(brief: PanelBrief): string {
+  return [
+    `Shows: ${brief.shows}`,
+    `Data source: ${brief.source}`,
+    `Interactions: ${brief.interactions}`,
+    brief.unresolved === undefined || brief.unresolved.trim() === ''
+      ? ''
+      : `Left to you (nobody specified these — choose sensibly and make the choice visible): ${brief.unresolved}`,
+  ]
+    .filter((line) => line !== '')
+    .join('\n')
 }
 
 export interface BuildRequest {

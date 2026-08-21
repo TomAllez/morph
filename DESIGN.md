@@ -553,6 +553,9 @@ reviewable in a pull request.
 
 ```
 myproject/
+  revenue-2024.csv            # the user's own files — at the root, where they belong
+  notes.md
+  src/
   .layers/
     project.json              # schema version, settings, capability grants
     .gitignore                # what is shared vs local (see below)
@@ -571,11 +574,54 @@ myproject/
         versions/             # every accepted generation
 ```
 
+**`.layers/` holds what Layers made; the root holds what the work is about.**
+That line is the whole rule, and it is why a file you drop into the conversation
+lands at the project root rather than in a `.layers/files/` of its own. Three
+reasons, in order of weight.
+
+*A project folder should be legible without knowing Layers exists.* The point of
+keeping state in the folder rather than a database is that the folder is the
+truth — but a folder whose actual content is buried two levels inside a hidden
+directory only pays that off for Layers itself. Open it in a file manager and
+`revenue-2024.csv` should be right there. Someone who never launches Layers
+again still has their project; someone who wants to edit the data in a
+spreadsheet does not have to go looking.
+
+*It makes linking coherent.* Layers can be pointed at a folder that already has
+work in it — a git repo, a directory of data. There the user's files are
+*already* at the root, so a `.layers/files/` would mean a project has two file
+locations depending on how it was created, and every panel and every prompt
+would have to straddle both. One location is not merely simpler; it is the only
+version with a single answer to "where is the data".
+
+*Short paths are better paths.* `usePanelFile('data.csv')` is what an agent
+writes correctly on the first try, and it is the path a person would have
+guessed. `.layers/files/data.csv` is a prefix to be remembered, and a forgotten
+prefix reads as a missing file rather than as a mistake.
+
+The cost is a shared namespace: a drop can collide with a file already there.
+Attachment refuses to overwrite — `data.csv` landing beside an existing
+`data.csv` becomes `data-2.csv` — which is the rule a browser's download folder
+uses, for the same reason.
+
+**Dropping copies; it does not send.** The file is staged on the composer and
+waits for you to say what it is for. A file arrives with intent attached — which
+column matters, what to plot, what to compare it against — and sending on drop
+spent the turn before any of that could be typed, so the agent's first move was
+a guess and the real instruction arrived second, against a panel already built.
+Unstaging a file leaves it in the project: the copy was the thing you asked for
+by dropping it, and reaching into someone's folder to delete is not an undo.
+
 **Shared versus local.** The tools you build are worth committing; the session
 you had is not. `panels/`, `layouts/` and `wiring.json` are meant to land in the
 repo — that is the point of authoring them in-project — while `conversation/`
 and each panel's `state.json` are machine-local and gitignored by default. This also keeps chat
 history out of a team repo by construction rather than by remembering to.
+
+Dropped files sit outside `.layers/` entirely, so whether they are committed is
+the repo's business rather than ours — which is the right default: a dataset can
+be the most important thing in the project or far too large to version, and
+nothing Layers can inspect tells it which.
 
 ### The library
 

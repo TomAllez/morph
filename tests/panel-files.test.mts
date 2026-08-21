@@ -13,7 +13,8 @@ const check = (label: string, actual: unknown, expected: unknown): void => {
 const P = '/home/u/proj'
 const inside = (p: string) => resolveInsideProject(P, p) !== null
 
-check('a project-relative path resolves', resolveInsideProject(P, '.layers/files/a.csv'), `${P}/.layers/files/a.csv`)
+check('a project-relative path resolves', resolveInsideProject(P, '.layers/panels/grid/panel.jsx'), `${P}/.layers/panels/grid/panel.jsx`)
+// Where dropped files actually land, so this is the common case, not an edge one.
 check('a plain filename resolves', inside('data.csv'), true)
 check('a nested path resolves', inside('src/deep/x.json'), true)
 

@@ -102,62 +102,6 @@
   display: none;
 }
 
-/*
- * The ground the conversation reads against.
- *
- * A conversation over a workspace has no surface of its own — it competes with
- * whatever the panels behind it happen to show. Blurring the canvas gives it
- * one, and gives the two things a front and a back.
- *
- * It follows the veil rather than covering the screen evenly: densest at the
- * composer, thinning upward, so panels far from what you are saying stay
- * readable. `--scrim-blur` and `--scrim-reach` are registered for the same
- * reason `--conversation-veil` is — a bare custom property cannot transition.
- */
-@property --scrim-blur {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --scrim-reach {
-  syntax: '<percentage>';
-  inherits: false;
-  initial-value: 0%;
-}
-
-.conversation-scrim {
-  --scrim-blur: 18px;
-  --scrim-reach: 115%;
-  backdrop-filter: blur(var(--scrim-blur));
-  /* A wash of canvas over the blur; blur alone separates the two planes but
-     does not quiet the contrast of what is behind. */
-  background-color: color-mix(in oklab, var(--canvas) 40%, transparent);
-  mask-image: linear-gradient(
-    to top,
-    #000 0%,
-    #000 calc(var(--scrim-reach) * 0.45),
-    transparent var(--scrim-reach)
-  );
-  transition:
-    --scrim-blur 400ms ease-in,
-    --scrim-reach 400ms ease-in,
-    background-color 400ms ease-in;
-}
-
-.conversation-scrim[data-dimmed='true'] {
-  /* Receded: the canvas is yours again, and nothing stands in front of it. */
-  --scrim-blur: 0px;
-  --scrim-reach: 30%;
-  background-color: transparent;
-}
-
-/* Coming back is immediate; only leaving is gradual. */
-.conversation-scrim[data-dimmed='false'] {
-  transition-duration: 150ms;
-  transition-timing-function: ease-out;
-}
-
 /* Coming back is immediate; only leaving is gradual. */
 .conversation[data-dimmed='false'] {
   transition-duration: 150ms;

@@ -5,7 +5,7 @@ import { basename, extname, join } from 'node:path'
  * Naming rules for files copied into a project.
  *
  * Free of Electron imports so the rules — which decide whether a drop can
- * clobber an existing file or escape the directory — are testable directly.
+ * clobber an existing file or escape the project — are testable directly.
  */
 
 /** Reduces a dropped path to a single safe segment. */
@@ -25,7 +25,12 @@ async function exists(target: string): Promise<boolean> {
   }
 }
 
-/** `data.csv` → `data-2.csv`; never silently overwrite something already there. */
+/**
+ * `data.csv` → `data-2.csv`; never silently overwrite something already there.
+ *
+ * Load-bearing now that drops land at the project root: the name being taken is
+ * as likely to belong to the user's own work as to an earlier drop.
+ */
 export async function freeName(directory: string, name: string): Promise<string> {
   if (!(await exists(join(directory, name)))) return name
 

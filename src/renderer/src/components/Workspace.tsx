@@ -6,15 +6,12 @@ interface WorkspaceProps {
   readonly docked: boolean
   /** Fills the region above the composer. Scrolling, if any, is its own. */
   readonly above: ReactNode
-  /** Conversation receded: the canvas comes back into focus behind it. */
-  readonly dimmed: boolean
   /** Absolutely positioned panels, drawn on the canvas beneath the chat. */
   readonly panels: ReactNode
   /**
    * The panel dock, pinned to the left edge. Outside the canvas div so it is not
-   * measured as space panels may be placed into, and outside the scrim so it
-   * stays legible while the conversation holds attention — it is how you get
-   * back to a panel, which must not require dismissing the chat first.
+   * measured as space panels may be placed into — it is how you get back to a
+   * panel, which must not require dismissing the chat first.
    */
   readonly dock?: ReactNode
   readonly canvasRef: RefObject<HTMLDivElement | null>
@@ -25,7 +22,6 @@ interface WorkspaceProps {
 export function Workspace({
   docked,
   above,
-  dimmed,
   panels,
   dock,
   canvasRef,
@@ -45,23 +41,7 @@ export function Workspace({
         {panels}
       </div>
 
-      {/*
-        Puts the canvas out of focus while the conversation holds attention.
-
-        Its own layer, and deliberately between the canvas and the chat: a
-        backdrop filter samples only what has already painted, so this sits
-        after the panels and before the messages, which is precisely the set it
-        should soften. It spans the window rather than the conversation's row,
-        because a blur bounded by that row would end in a hard line across the
-        middle of the canvas. `.conversation-scrim` thins it upward instead.
-      */}
-      <div
-        aria-hidden
-        data-dimmed={dimmed}
-        className="conversation-scrim pointer-events-none absolute inset-0"
-      />
-
-      {/* After the scrim so the dock does not blur with the canvas behind it. */}
+      {/* Above the canvas, below the chat: reachable without dismissing it. */}
       {dock}
 
       {/*

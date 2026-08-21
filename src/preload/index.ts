@@ -58,6 +58,7 @@ const bridge: LayersBridge = {
   files: {
     pathFor: (file) => webUtils.getPathForFile(file),
     attach: (projectPath, paths) => invoke(FILES_CHANNELS.attach, projectPath, [...paths]),
+    pick: (projectPath) => invoke(FILES_CHANNELS.pick, projectPath),
   },
   settings: {
     get: () => invoke(SETTINGS_CHANNELS.get),

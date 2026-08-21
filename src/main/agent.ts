@@ -5,7 +5,7 @@ import { AGENT_CHANNELS, type AgentEvent } from '../shared/agent'
 import { PANEL_CHANNELS } from '../shared/panel'
 import { runTurn, type AgentActions } from './agentClaudeCode'
 import { submitTemplate } from './library'
-import { buildPanel } from './panelBuilder'
+import { briefText, buildPanel } from './panelBuilder'
 import { listPanels } from './panelCatalog'
 import { BUILDING_PLACEHOLDER, createPanel, panelDirectory } from './panelRuntime'
 import { readTranscript } from './panelTranscript'
@@ -83,16 +83,18 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null): void {
      * than waiting on a spinner in the chat (DESIGN §6).
      */
     const actions: AgentActions = {
-      createPanel: async (title, intent) => {
+      createPanel: async (title, brief) => {
         const descriptor = await createPanel(project, title, BUILDING_PLACEHOLDER)
         getWindow()?.webContents.send(PANEL_CHANNELS.created, descriptor)
 
         // Not awaited: the conversation continues while the panel fills in.
         // Caught explicitly — a bare `void` would turn a throw before the
         // builder's own try/catch into a silent unhandled rejection.
-        void startBuild(project, descriptor, intent, getWindow).catch((error: unknown) => {
-          console.error(`[layers:build ${descriptor.id}] threw before starting:`, error)
-        })
+        void startBuild(project, descriptor, briefText(brief), getWindow).catch(
+          (error: unknown) => {
+            console.error(`[layers:build ${descriptor.id}] threw before starting:`, error)
+          },
+        )
 
         return { id: descriptor.id }
       },

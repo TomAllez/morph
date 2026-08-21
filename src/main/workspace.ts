@@ -13,11 +13,17 @@ import {
 import { LAYERS_DIR, PROJECT_FILE, PROJECT_SCHEMA_VERSION } from '../shared/project'
 
 /**
- * `.layers/` is the whole of a project's saved state — conversation, panels,
- * layouts (DESIGN §8). It sits at the project root so a workspace is portable,
- * diffable, and reviewable like anything else in the repo.
+ * `.layers/` is the whole of a project's saved *machinery* — conversation,
+ * panels, layouts (DESIGN §8). It sits at the project root so a workspace is
+ * portable, diffable, and reviewable like anything else in the repo.
  *
- * This module owns every path inside it. Nothing else should join these names.
+ * The user's own files are the exception: they live at the project root, not
+ * inside `.layers/`. A project folder should look like a project folder in a
+ * file manager, and `data.csv` is a shorter, truer path than
+ * `.layers/files/data.csv` for both a person and an agent globbing the tree.
+ * `.layers/` holds what Layers made; the root holds what the work is about.
+ *
+ * This module owns every path in a project. Nothing else should join these names.
  */
 export const workspacePaths = {
   root: (project: string) => join(project, LAYERS_DIR),
@@ -27,7 +33,8 @@ export const workspacePaths = {
   conversation: (project: string) => join(project, LAYERS_DIR, 'conversation'),
   thread: (project: string) => join(project, LAYERS_DIR, 'conversation', 'thread.jsonl'),
   panels: (project: string) => join(project, LAYERS_DIR, 'panels'),
-  files: (project: string) => join(project, LAYERS_DIR, 'files'),
+  /** The project root itself: dropped files land beside the user's own. */
+  files: (project: string) => project,
   layouts: (project: string) => join(project, LAYERS_DIR, 'layouts'),
   layout: (project: string) => join(project, LAYERS_DIR, 'layouts', 'default.json'),
 } as const
@@ -59,7 +66,6 @@ async function exists(target: string): Promise<boolean> {
 export async function scaffold(project: string): Promise<void> {
   await mkdir(workspacePaths.conversation(project), { recursive: true })
   await mkdir(workspacePaths.panels(project), { recursive: true })
-  await mkdir(workspacePaths.files(project), { recursive: true })
   await mkdir(workspacePaths.layouts(project), { recursive: true })
 
   const manifest = workspacePaths.manifest(project)

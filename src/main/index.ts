@@ -74,7 +74,7 @@ void app.whenReady().then(async () => {
   registerSettingsIpc()
   servePanels()
   registerWorkspaceIpc()
-  registerFilesIpc()
+  registerFilesIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerAgentIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerPanelIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerProjectIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)

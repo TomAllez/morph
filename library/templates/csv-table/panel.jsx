@@ -1,8 +1,9 @@
 import { useMemo, useState } from '@layers/panel'
 import { usePanelFile, usePanelState, useAction } from '@layers/panel'
 
-// Point this at the project's file when adapting.
-const FILE = '.layers/files/data.csv'
+// Point this at the project's file when adapting. Paths are relative to the
+// project root, which is where the project's own files live.
+const FILE = 'data.csv'
 
 /** Sniffed from the header: whichever candidate splits it into the most fields. */
 function delimiterOf(header) {
