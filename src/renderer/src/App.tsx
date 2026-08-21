@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DocumentRail } from '@/components/DocumentRail'
 import { Panel } from '@/components/Panel'
 import { PanelDock } from '@/components/PanelDock'
 import { PanelFrame, type PanelStatus } from '@/components/PanelFrame'
@@ -18,7 +19,15 @@ import {
 import { invokePanelAction } from '@/panelBus'
 import { useChatAttention } from '@/useChatAttention'
 import { useFileDrop } from '@/useFileDrop'
+import { EMPTY_TREE, type DocumentTree } from '@shared/documents'
 import { withAttachments, type AttachedFile } from '@shared/files'
+import {
+  accepts,
+  DOCUMENT_STATE_KEY,
+  EMPTY_WIRING,
+  resolveDocument,
+  type Wiring,
+} from '@shared/wiring'
 import type { AgentEvent } from '@shared/agent'
 import type { StoredMessage } from '@shared/conversation'
 import { LAYOUT_SCHEMA_VERSION, type PanelPlacement } from '@shared/layout'
@@ -51,6 +60,15 @@ function reportAttachFailure(error: unknown): void {
   console.error('Could not add files:', error)
 }
 
+/**
+ * The same treatment for a refused routing write. The document still opens — the
+ * panel is on the canvas and has its input — so what was lost is only that the
+ * choice will not survive a restart, which is not worth interrupting for.
+ */
+function reportRoutingFailure(error: unknown): void {
+  console.error('Could not record which panel opens that document:', error)
+}
+
 export function App(): React.JSX.Element {
   const [project, setProject] = useState<Project | null>(null)
   const [messages, setMessages] = useState<readonly StoredMessage[]>([])
@@ -68,6 +86,29 @@ export function App(): React.JSX.Element {
   const [closed, setClosed] = useState<readonly PanelPlacement[]>([])
   /** Every panel on disk, open or not. What the dock is drawn from. */
   const [catalog, setCatalog] = useState<readonly PanelCatalogEntry[]>([])
+  /** The project's own documents. What the rail is drawn from (DESIGN §14). */
+  const [documents, setDocuments] = useState<DocumentTree>(EMPTY_TREE)
+  const [railOpen, setRailOpen] = useState(false)
+  /** An unsent ask, put in the composer by a double-click nothing could route. */
+  const [prefill, setPrefill] = useState<{ text: string; at: number } | null>(null)
+  /** The routing overrides someone chose. Defaults are scanned, not stored (§14). */
+  const [wiring, setWiring] = useState<Wiring>(EMPTY_WIRING)
+  /**
+   * Which document each panel is currently showing.
+   *
+   * Persisted into each panel's own `state.json`, under a host-reserved key —
+   * machine-local and already gitignored, which is where it belongs: the file you
+   * were reading is not a team fact, so it must not travel in a committed layout.
+   */
+  const [documentOf, setDocumentOf] = useState<Readonly<Record<string, string>>>({})
+  /**
+   * Panels most-recently routed to, first. Breaks a tie between two panels that
+   * both claim a format — there is no principled answer to `*.csv` against
+   * `*.csv`, so the honest fallback is the one you last used. In memory only: a
+   * tie-break is a convenience, and persisting it would commit a preference
+   * nobody expressed.
+   */
+  const recency = useRef<readonly string[]>([])
   const [restoring, setRestoring] = useState(true)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Which panel the composer is addressing. Null means the project (DESIGN §6:
@@ -155,6 +196,19 @@ export function App(): React.JSX.Element {
     })
   }, [])
 
+  /**
+   * Re-read the project's documents. Same bargain as `refreshCatalog`: a scan
+   * cannot drift from the directory, where a patch eventually would — and the
+   * rail has to show a file that arrived by `git pull` as readily as one dropped.
+   */
+  const refreshDocuments = useCallback(() => {
+    const open = projectRef.current
+    if (open === null) return
+    void window.layers.documents.list(open.path).then((tree) => {
+      if (projectRef.current?.path === open.path) setDocuments(tree)
+    })
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     void window.layers.projects
@@ -177,6 +231,10 @@ export function App(): React.JSX.Element {
       setPanels([])
       setClosed([])
       setCatalog([])
+      setDocuments(EMPTY_TREE)
+      setWiring(EMPTY_WIRING)
+      setDocumentOf({})
+      recency.current = []
       return
     }
     let cancelled = false
@@ -186,17 +244,52 @@ export function App(): React.JSX.Element {
     void Promise.all([
       window.layers.conversation.load(project.path),
       window.layers.layout.load(project.path),
-    ]).then(([history, layout]) => {
+      window.layers.documents.wiring(project.path),
+    ]).then(([history, layout, graph]) => {
       if (cancelled) return
       setMessages(history)
       setPanels(layout.panels)
       setClosed(layout.closed)
+      setWiring(graph)
     })
     refreshCatalog()
+    // Arms the root watcher for this project, so `onChanged` starts firing. The
+    // panel watcher cannot serve here — it watches `.layers/panels` and reports
+    // panel ids, which is the other half of §9's rule.
+    void window.layers.documents.watch(project.path)
+    refreshDocuments()
     return () => {
       cancelled = true
     }
-  }, [project, refreshCatalog])
+  }, [project, refreshCatalog, refreshDocuments])
+
+  useEffect(() => {
+    return window.layers.documents.onChanged(refreshDocuments)
+  }, [refreshDocuments])
+
+  /**
+   * Restore which document each open panel was showing.
+   *
+   * Read from each panel's own state rather than from a list of our own, so a
+   * panel that was deleted, or arrived from a colleague's commit without ever
+   * having been opened here, simply has nothing to restore. Keyed on the open set
+   * so reopening a panel picks its document back up.
+   */
+  useEffect(() => {
+    let cancelled = false
+    for (const panel of panels) {
+      void window.layers.panels.getState(panel.id).then((state) => {
+        const remembered = state[DOCUMENT_STATE_KEY]
+        if (cancelled || typeof remembered !== 'string') return
+        setDocumentOf((current) =>
+          current[panel.id] === remembered ? current : { ...current, [panel.id]: remembered },
+        )
+      })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [panels])
 
   // Staged paths are relative to the project they were dropped into, so they
   // cannot survive a switch. Keyed on the path alone: this must not fire when the
@@ -281,11 +374,17 @@ export function App(): React.JSX.Element {
     })
   }, [refreshCatalog])
 
-  // Re-read on every reload: the manifest is part of what a version *is*, so a
-  // panel whose contract changed must not keep rendering the old controls.
+  /**
+   * Re-read on every reload: the manifest is part of what a version *is*, so a
+   * panel whose contract changed must not keep rendering the old controls.
+   *
+   * Read for every panel on disk rather than only the open ones, because routing
+   * needs it: a panel that declares it opens `.csv` is a candidate whether or not
+   * it happens to be on the canvas, and the point of routing is that it opens.
+   */
   useEffect(() => {
     let cancelled = false
-    for (const panel of panels) {
+    for (const panel of catalog) {
       void window.layers.panels.manifest(panel.id).then((manifest) => {
         if (!cancelled) setManifests((current) => ({ ...current, [panel.id]: manifest }))
       })
@@ -293,7 +392,7 @@ export function App(): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [panels, versions])
+  }, [catalog, versions])
 
   /**
    * Derived from the steps rather than tracked separately: the builder's last
@@ -462,6 +561,8 @@ export function App(): React.JSX.Element {
     setTalkingTo(null)
     setPanelThread([])
     setManifests({})
+    setWiring(EMPTY_WIRING)
+    setDocumentOf({})
     setBuildSteps({})
     setStatus({})
     setRevising({})
@@ -670,6 +771,93 @@ export function App(): React.JSX.Element {
     [catalog, closed, measure, placePanel],
   )
 
+  /**
+   * Show a document in a panel: put it on the canvas and hand it the input.
+   *
+   * The panel is *re-targeted* rather than reloaded — the input arrives through
+   * `useInput`, so its scroll, selection and parsed data survive. Remembered in
+   * the panel's own `state.json` so it comes back to the same document after a
+   * restart, without that landing in a committed file.
+   */
+  const showDocumentIn = useCallback(
+    (panelId: string, relativePath: string) => {
+      handleOpen(panelId)
+      setDocumentOf((current) => ({ ...current, [panelId]: relativePath }))
+      void window.layers.panels.setState(panelId, { [DOCUMENT_STATE_KEY]: relativePath })
+      recency.current = [panelId, ...recency.current.filter((id) => id !== panelId)]
+    },
+    [handleOpen],
+  )
+
+  /**
+   * A double-click in the rail (DESIGN §14).
+   *
+   * An override wins, then a panel that declares the format, then nobody — and
+   * "nobody" prefills the composer and *leaves it unsent*. That last step is the
+   * point rather than a nicety: the turn it would start ends at a builder that
+   * reads the file and writes code, so a double-click must not be enough to begin
+   * one. It is also where you say what the file is *for*, which is the same
+   * argument §9 makes for staging a dropped file instead of sending on arrival.
+   */
+  const openDocument = useCallback(
+    (relativePath: string) => {
+      const target = resolveDocument(
+        wiring,
+        Object.values(manifests),
+        relativePath,
+        recency.current,
+      )
+      if (target !== null) {
+        showDocumentIn(target, relativePath)
+        return
+      }
+      setPrefill({ text: `Open ${relativePath}`, at: Date.now() })
+      // A prefilled draft in a faded composer is one nobody sees.
+      wakeChat()
+    },
+    [manifests, showDocumentIn, wakeChat, wiring],
+  )
+
+  /**
+   * "Open with…": the one gesture that persists a routing decision (§14).
+   *
+   * Written here and nowhere else. A plain double-click deliberately does not
+   * write, so a builder's `*.csv` never quietly becomes your standing choice.
+   */
+  const openDocumentIn = useCallback(
+    (relativePath: string, panelId: string) => {
+      const open = projectRef.current
+      showDocumentIn(panelId, relativePath)
+      if (open !== null) {
+        void window.layers.documents
+          .bindDocument(open.path, relativePath, panelId)
+          .then(setWiring)
+          .catch(reportRoutingFailure)
+      }
+    },
+    [showDocumentIn],
+  )
+
+  /**
+   * What "Open with…" offers, panels that claim the format first.
+   *
+   * Every built panel is listed, not only the claimants: forcing a document into
+   * a panel that never declared the format is a legitimate thing to want, and
+   * choosing it from a menu is a deliberate act rather than a guess the shell
+   * made.
+   */
+  const handlersFor = useCallback(
+    (relativePath: string): readonly PanelCatalogEntry[] => {
+      const built = catalog.filter((panel) => panel.built)
+      const claims = (panel: PanelCatalogEntry): boolean => {
+        const manifest = manifests[panel.id]
+        return manifest !== undefined && accepts(manifest, relativePath)
+      }
+      return [...built.filter(claims), ...built.filter((panel) => !claims(panel))]
+    },
+    [catalog, manifests],
+  )
+
   if (restoring || project === null) {
     return (
       <Workspace docked={false} above={null} panels={null} canvasRef={canvasRef} chatRef={chatRef}>
@@ -701,6 +889,16 @@ export function App(): React.JSX.Element {
             onClose={handleClose}
           />
         }
+        rail={
+          <DocumentRail
+            tree={documents}
+            open={railOpen}
+            onToggle={() => setRailOpen((current) => !current)}
+            handlersFor={handlersFor}
+            onOpen={openDocument}
+            onOpenWith={openDocumentIn}
+          />
+        }
         panels={panels.map((frame) => (
           <Panel
             key={frame.id}
@@ -716,7 +914,12 @@ export function App(): React.JSX.Element {
             onTalk={handleTalk}
             onRevise={handleRevise}
           >
-            <PanelFrame id={frame.id} version={versions[frame.id] ?? 0} onStatus={handleStatus} />
+            <PanelFrame
+              id={frame.id}
+              version={versions[frame.id] ?? 0}
+              documentPath={documentOf[frame.id] ?? null}
+              onStatus={handleStatus}
+            />
           </Panel>
         ))}
       >
@@ -730,6 +933,7 @@ export function App(): React.JSX.Element {
           }}
           onCancel={() => void window.layers.agent.cancel(project.path)}
           onSend={handleSend}
+          prefill={prefill}
           canStartNew={messages.length > 0}
           onStartNew={handleStartNew}
         />

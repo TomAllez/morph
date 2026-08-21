@@ -1,6 +1,8 @@
 import type { AgentEvent } from './agent'
 import type { RotatedConversation, StoredMessage } from './conversation'
+import type { DocumentTree } from './documents'
 import type { AttachedFile } from './files'
+import type { Wiring } from './wiring'
 
 /** Files brought into the conversation and copied into the project. */
 export interface FilesBridge {
@@ -110,6 +112,36 @@ export interface PanelsBridge {
 }
 import type { Project, ProjectDataSummary, Resolution } from './project'
 
+/**
+ * The documents a project is about — what the rail draws (DESIGN §14).
+ *
+ * Read-only: the rail lists and routes, and every way of *changing* what is in
+ * the project already has a door (`files.attach`, `files.pick`, or the user's own
+ * file manager). Giving the rail a delete would be this app reaching past what
+ * it authored, which §9 rules out for the root.
+ */
+export interface DocumentsBridge {
+  list(projectPath: string): Promise<DocumentTree>
+  /** Start watching this project's root, so `onChanged` begins firing. */
+  watch(projectPath: string): Promise<void>
+  /**
+   * Fires when the root changed, whoever changed it — a drop, an agent, or a
+   * `git pull` in another terminal. Carries no payload: the rail re-reads, which
+   * cannot drift from the directory the way a patch could.
+   */
+  onChanged(handler: () => void): () => void
+  /** The routing overrides someone chose, from `.layers/wiring.json` (§14). */
+  wiring(projectPath: string): Promise<Wiring>
+  /**
+   * Record that this document opens in this panel — what "Open with…" writes.
+   *
+   * A plain double-click deliberately does not reach this: a panel's declared
+   * format is a claim about what it can do, not a decision about where your
+   * documents go.
+   */
+  bindDocument(projectPath: string, relativePath: string, panelId: string): Promise<Wiring>
+}
+
 /** Panel arrangement, persisted to `.layers/layouts/default.json`. */
 export interface LayoutBridge {
   load(projectPath: string): Promise<WorkspaceLayout>
@@ -182,6 +214,7 @@ export interface LayersBridge {
   readonly settings: SettingsBridge
   readonly agent: AgentBridge
   readonly files: FilesBridge
+  readonly documents: DocumentsBridge
 }
 
 /** The single global the preload script installs. */

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { BRIDGE_KEY, type LayersBridge } from '../shared/bridge'
 import { AGENT_CHANNELS, type AgentEvent } from '../shared/agent'
 import { CONVERSATION_CHANNELS } from '../shared/conversation'
+import { DOCUMENTS_CHANNELS } from '../shared/documents'
 import { FILES_CHANNELS } from '../shared/files'
 import { LAYOUT_CHANNELS } from '../shared/layout'
 import {
@@ -12,6 +13,7 @@ import {
 } from '../shared/panel'
 import { SETTINGS_CHANNELS } from '../shared/settings'
 import { PROJECT_CHANNELS } from '../shared/project'
+import { WIRING_CHANNELS } from '../shared/wiring'
 
 /**
  * Electron wraps handler failures as
@@ -116,6 +118,20 @@ const bridge: LayersBridge = {
   layout: {
     load: (projectPath) => invoke(LAYOUT_CHANNELS.load, projectPath),
     save: (projectPath, layout) => invoke(LAYOUT_CHANNELS.save, projectPath, layout),
+  },
+  documents: {
+    list: (projectPath) => invoke(DOCUMENTS_CHANNELS.list, projectPath),
+    watch: (projectPath) => invoke(DOCUMENTS_CHANNELS.watch, projectPath),
+    onChanged: (handler) => {
+      const listener = (): void => {
+        handler()
+      }
+      ipcRenderer.on(DOCUMENTS_CHANNELS.changed, listener)
+      return () => ipcRenderer.removeListener(DOCUMENTS_CHANNELS.changed, listener)
+    },
+    wiring: (projectPath) => invoke(WIRING_CHANNELS.load, projectPath),
+    bindDocument: (projectPath, relativePath, panelId) =>
+      invoke(WIRING_CHANNELS.bindDocument, projectPath, relativePath, panelId),
   },
   conversation: {
     load: (projectPath) => invoke(CONVERSATION_CHANNELS.load, projectPath),

@@ -194,5 +194,67 @@ check(
   'square-dashed',
 )
 
+/* ----------------------------------------------------------- inputs ------ */
+
+// A routing key, not a control: where a malformed action costs a button, an input
+// that parses into "accepts nothing" costs the panel its claim on its own format
+// — and the symptom is a double-click that silently builds a *second* panel for a
+// file this one already opens (DESIGN §14).
+const inputs = (json: string) => parseManifest('x', json).inputs
+
+check('a declared document input is kept', inputs('{"inputs":[{"name":"document","type":"file","accepts":["*.csv"]}]}'), [
+  { name: 'document', type: 'file', accepts: ['.csv'] },
+])
+// The builder will write all three spellings over time, and they mean one thing.
+check(
+  'star, bare and dotted extensions all normalise',
+  inputs('{"inputs":[{"name":"document","type":"file","accepts":["*.csv","tsv",".JSON"]}]}')[0]?.accepts,
+  ['.csv', '.tsv', '.json'],
+)
+check(
+  'a duplicate extension collapses',
+  inputs('{"inputs":[{"name":"document","type":"file","accepts":["*.csv",".csv"]}]}')[0]?.accepts,
+  ['.csv'],
+)
+// A pattern naming a place is claiming a *location*, which is a far larger claim
+// than "I can read CSV" — so it is not one this file will vouch for.
+check('a path pattern is refused', inputs('{"inputs":[{"name":"document","type":"file","accepts":["src/**"]}]}'), [])
+check('a bare star is refused', inputs('{"inputs":[{"name":"document","type":"file","accepts":["*"]}]}'), [])
+check('a traversal is refused', inputs('{"inputs":[{"name":"document","type":"file","accepts":["../*.csv"]}]}'), [])
+// An input that accepts nothing can never be routed to, so it is not an input.
+check('an empty accepts drops the input', inputs('{"inputs":[{"name":"document","type":"file","accepts":[]}]}'), [])
+check('a missing accepts drops the input', inputs('{"inputs":[{"name":"document","type":"file"}]}'), [])
+// Only `file` is implemented. Coercing an unrecognised type into it would have
+// the host route a document at an input declared to hold something else.
+check('an unknown type drops the input', inputs('{"inputs":[{"name":"rows","type":"table","accepts":["*.csv"]}]}'), [])
+check('a nameless input is dropped', inputs('{"inputs":[{"type":"file","accepts":["*.csv"]}]}'), [])
+check('a non-array inputs yields none', inputs('{"inputs":"document"}'), [])
+check('an absent inputs yields none', inputs('{}'), [])
+check(
+  'duplicate names collapse, first wins',
+  inputs('{"inputs":[{"name":"document","type":"file","accepts":["*.csv"]},{"name":"document","type":"file","accepts":["*.md"]}]}'),
+  [{ name: 'document', type: 'file', accepts: ['.csv'] }],
+)
+
+// Normalised on the way out too, so what a curious user reads in manifest.json is
+// exactly what the rail will route on — a declaration that reads wider on disk
+// than it routes would be the worst of both.
+check(
+  'accepts is normalised on the way to disk',
+  JSON.parse(withDeclaration('{}', { inputs: [{ name: 'document', type: 'file', accepts: ['*.CSV'] }] })).inputs,
+  [{ name: 'document', type: 'file', accepts: ['.csv'] }],
+)
+// The builder owns `inputs` for the same reason it owns `actions`; it must not
+// cost `origin`, which is the one field that cannot be reconstructed later.
+check(
+  'declaring inputs does not clear origin',
+  JSON.parse(
+    withDeclaration('{"origin":{"template":"csv-table","version":"v7"}}', {
+      inputs: [{ name: 'document', type: 'file', accepts: ['*.csv'] }],
+    }),
+  ).origin.template,
+  'csv-table',
+)
+
 console.log(failures === 0 ? '\nall passed' : `\n${failures} FAILED`)
 process.exit(failures === 0 ? 0 : 1)

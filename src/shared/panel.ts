@@ -31,6 +31,33 @@ export interface PanelAction {
 }
 
 /**
+ * One value a panel is given from outside (DESIGN §3).
+ *
+ * One narrow slice of §3's declared `inputs` is implemented: a single input named
+ * `document`, of type `file`, whose `accepts` names the extensions the panel can
+ * open. That is what routes a double-click in the document rail (§14).
+ *
+ * Declared as `inputs` rather than as an `opens` field of its own on purpose. §3
+ * already names this edge, and §14's own lesson was that `outputs` and
+ * `mcp.resources` were one idea twice — `manifest.json` commits, so an ad-hoc
+ * field is the one whose later renaming costs a migration in someone else's repo.
+ * Implementing a slice of the real thing leaves nothing to unpick when the rest
+ * of the binding graph lands.
+ */
+export interface PanelInput {
+  readonly name: string
+  readonly type: 'file'
+  /**
+   * Extensions this panel can open, lowercased and dot-led (`.csv`).
+   *
+   * Bare extensions, never paths or `**` globs. A routing key wants to be the
+   * thing a person already sees in the rail; a path pattern would let a panel
+   * claim a *location*, which is a different and much larger claim.
+   */
+  readonly accepts: readonly string[]
+}
+
+/**
  * How far past its frame a panel may reach (DESIGN §4).
  *
  * Empty by default, and empty is the honest default: a panel is frontend until
@@ -112,6 +139,8 @@ export interface PanelManifest {
    */
   readonly icon: PanelIcon
   readonly actions: readonly PanelAction[]
+  /** Values supplied from outside — today, the document this panel opens. */
+  readonly inputs: readonly PanelInput[]
   /**
    * npm packages this panel imports. Installed once into a store shared by every
    * panel, pinned to the version first resolved (DESIGN §5). Declaring it here
@@ -224,6 +253,19 @@ export type PanelOutbound =
 /** Host → frame. */
 export type PanelInbound =
   | { readonly type: 'state'; readonly value: Record<string, unknown> }
+  /**
+   * A declared input, supplied or changed (DESIGN §3, §17 #2).
+   *
+   * Reactive rather than snapshot-at-spawn: the panel is already mounted when a
+   * document is routed to it, so a value that only arrived at mount would mean
+   * re-creating the frame to open a second file — and that discards the panel's
+   * scroll, its selection, and its warm caches to deliver a string.
+   *
+   * The shape is general and the wiring is narrow: `document` is the only name
+   * supplied today, so §14's binding graph subsumes this rather than competing
+   * with it.
+   */
+  | { readonly type: 'input'; readonly name: string; readonly value: unknown }
   | {
       readonly type: 'action'
       readonly name: string

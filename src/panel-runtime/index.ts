@@ -95,6 +95,18 @@ type ActionHandler = (args: Record<string, unknown>) => unknown
 const actions = new Map<string, ActionHandler>()
 
 /**
+ * Declared inputs, as the host has supplied them so far (DESIGN §3).
+ *
+ * Kept apart from `state` even though both are host-held maps that a hook reads.
+ * They differ in who owns the value: panel state is the panel's, written by the
+ * panel and merely persisted by the host, while an input is the host's — the
+ * panel cannot set one, and a panel that could would be able to lie to itself
+ * about which document it is showing.
+ */
+const inputs = new Map<string, unknown>()
+const inputWaiters = new Set<() => void>()
+
+/**
  * What a handler returned, as the transport can carry it.
  *
  * Strings pass through — most answers are already text, and JSON-quoting them
@@ -132,6 +144,12 @@ window.addEventListener('message', (event: MessageEvent<PanelInbound>) => {
     state = event.data.value
     hydrated = true
     notify()
+    return
+  }
+
+  if (event.data.type === 'input') {
+    inputs.set(event.data.name, event.data.value)
+    for (const waiter of inputWaiters) waiter()
     return
   }
 
@@ -313,6 +331,36 @@ export function usePanelState<T>(
   )
 
   return [value, set]
+}
+
+/**
+ * Read an input declared in `manifest.json` (DESIGN §3, §14).
+ *
+ * Today there is one: `useInput('document')` gives the project-relative path of
+ * the document routed to this panel, and re-renders when a different one is
+ * routed. Null until one has been.
+ *
+ * Reactive rather than fixed at mount, which is what lets a second document
+ * arrive without discarding the frame — and therefore without discarding the
+ * scroll position, the selection, and the parse the panel already did.
+ *
+ * There is no setter, deliberately. An input is supplied *to* a panel; a panel
+ * that could write its own would be able to disagree with the host about which
+ * document it is showing, and the log line it wrote about the parse would name
+ * the wrong file.
+ */
+export function useInput<T = string>(name: string): T | null {
+  const [, bump] = useState(0)
+
+  useEffect(() => {
+    const waiter = (): void => bump((n) => n + 1)
+    inputWaiters.add(waiter)
+    return () => {
+      inputWaiters.delete(waiter)
+    }
+  }, [])
+
+  return (inputs.get(name) ?? null) as T | null
 }
 
 /**

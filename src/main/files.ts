@@ -1,6 +1,7 @@
 import { dialog, ipcMain, type BrowserWindow, type OpenDialogOptions } from 'electron'
 import { copyFile, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { DOCUMENTS_CHANNELS } from '../shared/documents'
 import { FILES_CHANNELS, type AttachedFile } from '../shared/files'
 import { freeName, safeName } from './fileNaming'
 import { workspacePaths } from './workspace'
@@ -100,15 +101,29 @@ async function requireProject(value: unknown): Promise<string> {
 }
 
 export function registerFilesIpc(getWindow: () => BrowserWindow | null): void {
+  /**
+   * A file arriving is a document arriving, so the rail is told directly.
+   *
+   * Two producers on one channel, deliberately — the same arrangement
+   * `panel:changed` has, and for the same reason: recursive `fs.watch` does not
+   * reliably report a write into a subdirectory that appeared after the watcher
+   * started, so the watcher alone is a rail that sometimes misses the file you
+   * just dropped. That is the one case where being wrong is most obvious.
+   */
+  const announce = (attached: readonly AttachedFile[]): readonly AttachedFile[] => {
+    if (attached.length > 0) getWindow()?.webContents.send(DOCUMENTS_CHANNELS.changed)
+    return attached
+  }
+
   ipcMain.handle(FILES_CHANNELS.attach, async (_event, project: unknown, paths: unknown) => {
     const target = await requireProject(project)
     if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string')) {
       throw new Error('paths must be strings')
     }
-    return attachFiles(target, paths as string[])
+    return announce(await attachFiles(target, paths as string[]))
   })
 
   ipcMain.handle(FILES_CHANNELS.pick, async (_event, project: unknown) =>
-    pickFiles(await requireProject(project), getWindow()),
+    announce(await pickFiles(await requireProject(project), getWindow())),
   )
 }

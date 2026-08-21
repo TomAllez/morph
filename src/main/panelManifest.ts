@@ -1,6 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { PanelAction, PanelManifest, PanelPermissions } from '../shared/panel'
+import type {
+  PanelAction,
+  PanelInput,
+  PanelManifest,
+  PanelPermissions,
+} from '../shared/panel'
 import { asPanelIcon, DEFAULT_PANEL_ICON } from '../shared/panelIcons.ts'
 import { isValidPackageName } from './packageName.ts'
 import { isValidHostPattern } from './panelReach.ts'
@@ -20,9 +25,58 @@ const EMPTY = (id: string): PanelManifest => ({
   title: id,
   icon: DEFAULT_PANEL_ICON,
   actions: [],
+  inputs: [],
   dependencies: [],
   permissions: { net: [], embed: [], browse: false },
 })
+
+/**
+ * A routing extension: dot-led, lowercase, no path and no glob beyond the bare
+ * `*.ext` form the builder writes.
+ *
+ * `*.csv`, `.csv` and `csv` all normalise to `.csv` — the builder will write all
+ * three over time and they mean the same thing. What is refused is anything that
+ * names a *place* rather than a format: a panel declaring `src/**` would be
+ * claiming a location, which is a much larger claim than "I can read CSV".
+ */
+export function asExtension(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim().toLowerCase()
+  const bare = trimmed.startsWith('*.') ? trimmed.slice(1) : trimmed
+  const dotted = bare.startsWith('.') ? bare : `.${bare}`
+  return /^\.[a-z0-9][a-z0-9.]{0,15}$/.test(dotted) ? dotted : null
+}
+
+/**
+ * One declared input.
+ *
+ * Unlike a malformed action, a malformed input is *dropped whole* rather than
+ * kept in a degraded form. A button that fails to render costs a button; an
+ * input that parses into "accepts nothing" costs the panel its claim on its own
+ * format — and the visible symptom is not an error but a double-click that falls
+ * through and offers to build a second panel for a file this one already opens.
+ * A silent duplicate is a much worse failure than a missing control.
+ *
+ * `type` is not defaulted for the same reason: only `file` is implemented, and
+ * coercing an unrecognised type into it would have the host route a document at
+ * an input that was declared to hold something else.
+ */
+function asInput(value: unknown): PanelInput | null {
+  if (typeof value !== 'object' || value === null) return null
+  const raw = value as Record<string, unknown>
+
+  const name = raw['name']
+  if (typeof name !== 'string' || name === '') return null
+  if (raw['type'] !== 'file') return null
+
+  const accepts = Array.isArray(raw['accepts'])
+    ? [...new Set(raw['accepts'].map(asExtension).filter((ext): ext is string => ext !== null))]
+    : []
+  // An input that accepts nothing can never be routed to, so it is not an input.
+  if (accepts.length === 0) return null
+
+  return { name, type: 'file', accepts }
+}
 
 /**
  * The declared reach, normalised (DESIGN §4).
@@ -105,6 +159,18 @@ export function parseManifest(id: string, source: string): PanelManifest {
     return true
   })
 
+  // Duplicate input names would make routing ambiguous, the same way duplicate
+  // action names make invocation ambiguous; first declaration wins there too.
+  const declared = Array.isArray(record['inputs'])
+    ? record['inputs'].map(asInput).filter((input): input is PanelInput => input !== null)
+    : []
+  const named = new Set<string>()
+  const inputs = declared.filter((input) => {
+    if (named.has(input.name)) return false
+    named.add(input.name)
+    return true
+  })
+
   const dependencies = Array.isArray(record['dependencies'])
     ? record['dependencies'].filter(
         (name): name is string => typeof name === 'string' && isValidPackageName(name),
@@ -118,6 +184,7 @@ export function parseManifest(id: string, source: string): PanelManifest {
     title,
     icon: asPanelIcon(record['icon']),
     actions: unique,
+    inputs,
     dependencies: [...new Set(dependencies)],
     permissions: asPermissions(record['permissions']),
   }
@@ -134,9 +201,10 @@ export async function readManifest(panelDir: string, id: string): Promise<PanelM
 /**
  * Replace the declared actions, leaving everything else in the manifest alone.
  *
- * The builder owns `actions` because it owns the handlers, and `icon` because
- * only the finished panel knows what it became; it does not own `id`, `title`,
- * `origin` or `layout`, and a whole-file rewrite would quietly drop them —
+ * The builder owns `actions` because it owns the handlers, `inputs` because only
+ * the finished panel knows which formats it actually learned to read, and `icon`
+ * because only the finished panel knows what it became; it does not own `id`,
+ * `title`, `origin` or `layout`, and a whole-file rewrite would quietly drop them —
  * `origin` especially, which is the one field that cannot be reconstructed
  * later (DESIGN §8).
  */
@@ -144,6 +212,7 @@ export function withDeclaration(
   source: string,
   declaration: {
     actions?: readonly unknown[]
+    inputs?: readonly unknown[]
     dependencies?: readonly string[]
     icon?: unknown
     origin?: unknown
@@ -164,6 +233,14 @@ export function withDeclaration(
     next['actions'] = declaration.actions
       .map(asAction)
       .filter((action): action is PanelAction => action !== null)
+  }
+  // Normalised through the same reader the router uses, so a manifest that
+  // claims `*.CSV` on disk resolves to the `.csv` the rail will look for — a
+  // declaration that reads wider than it routes would be the worst of both.
+  if (declaration.inputs !== undefined) {
+    next['inputs'] = declaration.inputs
+      .map(asInput)
+      .filter((input): input is PanelInput => input !== null)
   }
   if (declaration.dependencies !== undefined) {
     next['dependencies'] = [...new Set(declaration.dependencies.filter(isValidPackageName))]
@@ -212,6 +289,7 @@ export async function writeDeclaration(
   panelDir: string,
   declaration: {
     actions?: readonly unknown[]
+    inputs?: readonly unknown[]
     dependencies?: readonly string[]
     icon?: unknown
     origin?: unknown

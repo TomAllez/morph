@@ -16,6 +16,15 @@ interface ChatProps {
   readonly onPick: () => void
   readonly onCancel: () => void
   readonly onSend: (text: string) => void
+  /**
+   * Text to drop into the draft *without sending it* — a document nothing can
+   * open asks for a sentence rather than an error (DESIGN §14).
+   *
+   * Carries an `at` alongside the text because the text alone cannot re-fire:
+   * double-clicking the same document twice produces an identical string, and an
+   * effect keyed on it would ignore the second ask.
+   */
+  readonly prefill: { readonly text: string; readonly at: number } | null
   /** False when the thread is already empty — nothing to end. */
   readonly canStartNew: boolean
   readonly onStartNew: () => void
@@ -29,11 +38,24 @@ export function Chat({
   onPick,
   onCancel,
   onSend,
+  prefill,
   canStartNew,
   onStartNew,
 }: ChatProps): React.JSX.Element {
   const [draft, setDraft] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
+
+  /**
+   * Appended rather than assigned. A half-typed message is real work, and a
+   * double-click that silently replaced it would be the one kind of data loss
+   * this composer can cause — the same reason unstaging a file leaves it in the
+   * project rather than deleting it.
+   */
+  useEffect(() => {
+    if (prefill === null) return
+    setDraft((current) => (current.trim() === '' ? prefill.text : `${current.trim()} ${prefill.text}`))
+    input.current?.focus()
+  }, [prefill])
 
   // A file arrives with something to say about it. Dropping one puts the cursor
   // where you would say it, so the drag ends ready to type rather than needing a

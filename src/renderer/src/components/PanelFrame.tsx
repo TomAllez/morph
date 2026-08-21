@@ -6,6 +6,7 @@ import {
   type PanelInbound,
   type PanelOutbound,
 } from '@shared/panel'
+import { DOCUMENT_INPUT } from '@shared/wiring'
 import { registerPanelFrame } from '@/panelBus'
 import { PanelBrowser, type PanelBrowserHandle } from './PanelBrowser'
 
@@ -18,6 +19,14 @@ interface PanelFrameProps {
   readonly id: string
   /** Bumped to reload the frame; state survives because the host holds it. */
   readonly version: number
+  /**
+   * The document routed to this panel, or null (DESIGN §14).
+   *
+   * Delivered as a declared input rather than baked into the frame URL, which is
+   * what lets a second document arrive without reloading — a reload would take
+   * the panel's scroll, selection and parse with it, to deliver a string.
+   */
+  readonly documentPath: string | null
   readonly onStatus: (id: string, status: PanelStatus, message?: string) => void
 }
 
@@ -26,9 +35,40 @@ interface PanelFrameProps {
  * is the panel's entire connection to the app: it relays state to and from the
  * host and reports the panel's health. It never reaches into the frame.
  */
-export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JSX.Element {
+export function PanelFrame({
+  id,
+  version,
+  documentPath,
+  onStatus,
+}: PanelFrameProps): React.JSX.Element {
   const frame = useRef<HTMLIFrameElement>(null)
   const [failure, setFailure] = useState<string | null>(null)
+
+  /**
+   * Whether the frame has said `ready`, and what document it should be holding.
+   *
+   * Both refs, because inputs have to be *replayed*. A panel is routed a document
+   * before its frame has loaded — that is the ordinary case, since routing is
+   * what opens it — and a message posted into a window that has not run its
+   * script yet is simply lost. So the value is kept here and sent on `ready`, and
+   * again whenever it changes after that.
+   */
+  const ready = useRef(false)
+  const wanted = useRef(documentPath)
+  wanted.current = documentPath
+
+  const sendInput = useCallback((name: string, value: unknown) => {
+    frame.current?.contentWindow?.postMessage(
+      { type: 'input', name, value } satisfies PanelInbound,
+      '*',
+    )
+  }, [])
+
+  // A change once the frame is up. Before it is up, `ready` handles it instead —
+  // and sending in both places would be a duplicate message, not a missing one.
+  useEffect(() => {
+    if (ready.current) sendInput(DOCUMENT_INPUT, documentPath)
+  }, [documentPath, sendInput])
 
   /**
    * Browser surfaces this panel has asked for (DESIGN §4).
@@ -71,6 +111,8 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
     // this version's, and its grant may have been revoked between the two.
     setSurfaces(new Map())
     mayBrowse.current = false
+    // A reloading frame has not said `ready` yet, so the input owes a replay.
+    ready.current = false
 
     let current = true
     void window.layers.panels
@@ -193,6 +235,11 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
           if (settled) return
           settled = true
           clearTimeout(timer)
+          // Before `onStatus`, so the panel has its document by the time anything
+          // reacts to it being up. A reload lands here too, which is what makes
+          // the input survive one.
+          ready.current = true
+          if (wanted.current !== null) sendInput(DOCUMENT_INPUT, wanted.current)
           onStatus(id, 'ready')
           // It mounted, so this version is worth being able to return to.
           void window.layers.panels.accept(id)
@@ -235,7 +282,7 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
       unregister()
       window.removeEventListener('message', listener)
     }
-  }, [id, version, onStatus])
+  }, [id, version, onStatus, sendInput])
 
   return (
     <div className="relative h-full w-full">

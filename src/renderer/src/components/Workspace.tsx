@@ -14,6 +14,13 @@ interface WorkspaceProps {
    * panel, which must not require dismissing the chat first.
    */
   readonly dock?: ReactNode
+  /**
+   * The document rail, pinned to the right edge. Outside the canvas div for the
+   * same reason as the dock: it is navigation, not content, so it must not be
+   * measured as space a panel could be placed into — that would re-flow an
+   * arrangement you chose merely because you opened a file list (DESIGN §8).
+   */
+  readonly rail?: ReactNode
   readonly canvasRef: RefObject<HTMLDivElement | null>
   readonly chatRef: RefObject<HTMLDivElement | null>
   readonly children: ReactNode
@@ -24,6 +31,7 @@ export function Workspace({
   above,
   panels,
   dock,
+  rail,
   canvasRef,
   chatRef,
   children,
@@ -43,6 +51,7 @@ export function Workspace({
 
       {/* Above the canvas, below the chat: reachable without dismissing it. */}
       {dock}
+      {rail}
 
       {/*
         The chat floats above the canvas. The rows themselves are transparent to

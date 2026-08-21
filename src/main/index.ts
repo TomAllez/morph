@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { registerProjectIpc } from './projects'
 import { registerPanelIpc, registerPanelScheme, servePanels } from './panelRuntime'
 import { registerAgentIpc, resetAgentSession } from './agent'
+import { registerDocumentsIpc } from './documents'
 import { registerFilesIpc } from './files'
 import { loadSettings, registerSettingsIpc } from './settings'
 import { registerWorkspaceIpc } from './workspace'
@@ -92,6 +93,7 @@ void app.whenReady().then(async () => {
   // rather than imported, so `workspace.ts` and `agent.ts` stay acyclic.
   registerWorkspaceIpc({ forgetSession: resetAgentSession })
   registerFilesIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
+  registerDocumentsIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerAgentIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerPanelIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerProjectIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)

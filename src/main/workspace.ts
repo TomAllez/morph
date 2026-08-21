@@ -46,6 +46,14 @@ export const workspacePaths = {
   files: (project: string) => project,
   layouts: (project: string) => join(project, LAYERS_DIR, 'layouts'),
   layout: (project: string) => join(project, LAYERS_DIR, 'layouts', 'default.json'),
+  /**
+   * The binding graph (DESIGN §14) — and today, the document routing someone
+   * chose by hand. Beside `panels/` rather than inside `layouts/`: layouts are
+   * per-arrangement and there may be several, while what a document opens in is a
+   * property of the panel set, so two arrangements of one project must not be
+   * able to disagree about it.
+   */
+  wiring: (project: string) => join(project, LAYERS_DIR, 'wiring.json'),
 } as const
 
 /**
