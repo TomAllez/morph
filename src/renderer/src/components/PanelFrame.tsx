@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { PANEL_SCHEME, type PanelInbound, type PanelOutbound } from '@shared/panel'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  PANEL_SCHEME,
+  type BrowserRect,
+  type BrowserState,
+  type PanelInbound,
+  type PanelOutbound,
+} from '@shared/panel'
 import { registerPanelFrame } from '@/panelBus'
+import { PanelBrowser, type PanelBrowserHandle } from './PanelBrowser'
 
 export type PanelStatus = 'loading' | 'ready' | 'failed'
 
@@ -23,9 +30,55 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
   const frame = useRef<HTMLIFrameElement>(null)
   const [failure, setFailure] = useState<string | null>(null)
 
+  /**
+   * Browser surfaces this panel has asked for (DESIGN §4).
+   *
+   * Held here rather than inside the frame because the frame *cannot* hold one:
+   * a nested browsing context is exactly what a page sending X-Frame-Options
+   * refuses to be. The shell draws them over the frame instead.
+   */
+  const [surfaces, setSurfaces] = useState<
+    ReadonlyMap<string, { url: string; rect: BrowserRect | null }>
+  >(new Map())
+  /**
+   * Whether the manifest grants it. Re-read per version, like everything else.
+   *
+   * A ref, not state: nothing renders from it, and as a dependency of the effect
+   * that sets it, it would re-run itself forever.
+   */
+  const mayBrowse = useRef(false)
+  const handles = useRef(new Map<string, PanelBrowserHandle>())
+
+  const onSurfaceReady = useCallback((surface: string, handle: PanelBrowserHandle | null) => {
+    if (handle === null) handles.current.delete(surface)
+    else handles.current.set(surface, handle)
+  }, [])
+
+  const onSurfaceState = useCallback(
+    (surface: string, state: BrowserState) => {
+      frame.current?.contentWindow?.postMessage(
+        { type: 'browser:state', surface, state } satisfies PanelInbound,
+        '*',
+      )
+    },
+    [],
+  )
+
   useEffect(() => {
     setFailure(null)
     onStatus(id, 'loading')
+    // A reload may have changed what the panel is; its old surfaces are not
+    // this version's, and its grant may have been revoked between the two.
+    setSurfaces(new Map())
+    mayBrowse.current = false
+
+    let current = true
+    void window.layers.panels
+      .manifest(id)
+      .then((manifest) => {
+        if (current) mayBrowse.current = manifest.permissions.browse
+      })
+      .catch(() => undefined)
 
     let settled = false
 
@@ -67,6 +120,75 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
           send({ type: 'bytes', path: event.data.path, bytes, error })
           return
         }
+        case 'net:request': {
+          // The check at the top of this handler — that the message came from
+          // this frame's window — is what makes the call attributable to this
+          // panel. Main re-reads that panel's manifest and decides; nothing the
+          // frame said about who it is travels any further than here.
+          const response = await window.layers.panels.request(id, event.data.request)
+          send({ type: 'net:response', id: event.data.id, response })
+          return
+        }
+        case 'browser:place': {
+          // The grant is checked here, not in the frame: a panel asking for a
+          // browser is a panel making a claim, and the shell is what decides.
+          if (!mayBrowse.current) {
+            console.warn(
+              `[layers:panel ${id}] refused a browser surface — add "permissions": { "browse": true } to manifest.json`,
+            )
+            return
+          }
+          const { surface, url, rect } = event.data
+          setSurfaces((existing) => new Map(existing).set(surface, { url, rect }))
+          return
+        }
+        case 'browser:act': {
+          const handle = handles.current.get(event.data.surface)
+          if (handle === undefined) return
+          const { action } = event.data
+          if (action === 'navigate') handle.navigate(event.data.url ?? '')
+          else handle[action]()
+          return
+        }
+        case 'action:result': {
+          const { call, value, error } = event.data
+          await window.layers.panels.actionResult(call, value, error)
+          return
+        }
+        case 'browser:read': {
+          const { surface, call, as } = event.data
+          const handle = handles.current.get(surface)
+          const result =
+            handle === undefined
+              ? { content: null, error: 'That browser surface is not on screen.' }
+              : await handle.read(as)
+          send({ type: 'browser:page', call, ...result })
+          return
+        }
+        case 'browser:release': {
+          const { surface } = event.data
+          setSurfaces((existing) => {
+            if (!existing.has(surface)) return existing
+            const next = new Map(existing)
+            next.delete(surface)
+            return next
+          })
+          return
+        }
+        case 'open:external': {
+          // The frame's sandbox withholds both navigation and popups, so a link
+          // inside a panel can only leave by asking. The check above — that this
+          // message came from this frame's window — is what makes the request
+          // attributable to a specific panel; main decides what it may open.
+          try {
+            await window.layers.panels.openExternal(event.data.url)
+          } catch (error) {
+            // A refused link is a bad link, not a broken panel: reporting it as
+            // a panel error would roll back working code over a typo'd href.
+            console.warn(`[layers:panel ${id}] ${String(error)}`)
+          }
+          return
+        }
         case 'ready': {
           if (settled) return
           settled = true
@@ -76,7 +198,16 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
           void window.layers.panels.accept(id)
           return
         }
+        case 'log': {
+          void window.layers.panels.log(id, event.data.level, event.data.text)
+          return
+        }
         case 'error': {
+          // Recorded before the settled check, and regardless of it. A panel that
+          // mounts cleanly and then throws on a click reported nothing anywhere
+          // before this line existed — the verdict path below is one-shot by
+          // design, and the log is what the *second* failure lands in.
+          void window.layers.panels.log(id, 'error', event.data.message)
           if (settled) return
           settled = true
           clearTimeout(timer)
@@ -94,11 +225,12 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
 
     // Controls render in the panel's chrome, outside this frame; this is how
     // they reach the handler inside it.
-    const unregister = registerPanelFrame(id, (name, args) => {
-      frame.current?.contentWindow?.postMessage({ type: 'action', name, args }, '*')
+    const unregister = registerPanelFrame(id, (name, args, call) => {
+      frame.current?.contentWindow?.postMessage({ type: 'action', name, args, call }, '*')
     })
 
     return () => {
+      current = false
       clearTimeout(timer)
       unregister()
       window.removeEventListener('message', listener)
@@ -110,13 +242,41 @@ export function PanelFrame({ id, version, onStatus }: PanelFrameProps): React.JS
       <iframe
         ref={frame}
         title={id}
-        // `allow-same-origin` keeps the frame on its own scheme origin rather
-        // than an opaque one, so its import map resolves; it is still a
-        // different origin from the shell, so it cannot reach into the app.
-        sandbox="allow-scripts allow-same-origin"
+        /*
+          `allow-same-origin` keeps the frame on its own scheme origin rather
+          than an opaque one, so its import map resolves; it is still a
+          different origin from the shell, so it cannot reach into the app.
+
+          `allow-forms` is granted for one reason: without it Chromium blocks
+          the submission *and logs a warning on every Enter keypress in an
+          input*, which is what an address bar or a search box is. A generated
+          panel writing an ordinary <form onSubmit> is not doing anything wrong.
+          What it does not buy is a way out — `form-action 'none'` in the panel
+          CSP means a submit still cannot navigate or post anywhere. The handler
+          runs, the exfiltration path does not exist. Granting the sandbox flag
+          without that CSP directive would open a hole around `connect-src`,
+          since `form-action` does not fall back to `default-src`.
+        */
+        sandbox="allow-scripts allow-same-origin allow-forms"
         src={`${PANEL_SCHEME}://panel/${id}/?v=${String(version)}`}
         className="h-full w-full border-0 bg-transparent"
       />
+      {/*
+        Drawn over the frame, in the frame's own coordinates — the panel reports
+        the rectangle it wants and this div is exactly the frame's box. Ordinary
+        DOM, so the chat and dock still float above it.
+      */}
+      {[...surfaces].map(([surface, { url, rect }]) => (
+        <PanelBrowser
+          key={surface}
+          panelId={id}
+          surface={surface}
+          url={url}
+          rect={rect}
+          onState={onSurfaceState}
+          onReady={onSurfaceReady}
+        />
+      ))}
       {failure !== null && (
         <div className="absolute inset-0 overflow-auto bg-raised/95 p-3">
           <p className="font-mono text-[11px] break-words text-danger">{failure}</p>

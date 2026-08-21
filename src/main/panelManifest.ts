@@ -1,8 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { PanelAction, PanelManifest } from '../shared/panel'
+import type { PanelAction, PanelManifest, PanelPermissions } from '../shared/panel'
 import { asPanelIcon, DEFAULT_PANEL_ICON } from '../shared/panelIcons.ts'
 import { isValidPackageName } from './packageName.ts'
+import { isValidHostPattern } from './panelReach.ts'
 
 /**
  * Reading and validating `manifest.json` (DESIGN §3).
@@ -20,7 +21,32 @@ const EMPTY = (id: string): PanelManifest => ({
   icon: DEFAULT_PANEL_ICON,
   actions: [],
   dependencies: [],
+  permissions: { net: [], embed: [], browse: false },
 })
+
+/**
+ * The declared reach, normalised (DESIGN §4).
+ *
+ * Unlike an action, a malformed entry here is *dropped rather than tolerated*:
+ * everywhere else in this file forgiveness costs a button, but a permission
+ * parsed loosely costs a boundary. Anything that is not a plain hostname — a
+ * scheme, a path, a bare `*` — is not a host this file will vouch for, so it
+ * does not become one.
+ */
+function asPermissions(value: unknown): PanelPermissions {
+  const read = (key: 'net' | 'embed'): readonly string[] => {
+    if (typeof value !== 'object' || value === null) return []
+    const raw = (value as Record<string, unknown>)[key]
+    if (!Array.isArray(raw)) return []
+    return [...new Set(raw.filter(isValidHostPattern).map((host) => host.toLowerCase()))]
+  }
+  // Only a literal `true` grants it. An absent, truthy-ish or misspelled value
+  // is not a person deciding to hand a panel a browser.
+  const browse =
+    typeof value === 'object' && value !== null && (value as Record<string, unknown>)['browse'] === true
+
+  return { net: read('net'), embed: read('embed'), browse }
+}
 
 function asAction(value: unknown): PanelAction | null {
   if (typeof value !== 'object' || value === null) return null
@@ -93,6 +119,7 @@ export function parseManifest(id: string, source: string): PanelManifest {
     icon: asPanelIcon(record['icon']),
     actions: unique,
     dependencies: [...new Set(dependencies)],
+    permissions: asPermissions(record['permissions']),
   }
 }
 
@@ -120,6 +147,7 @@ export function withDeclaration(
     dependencies?: readonly string[]
     icon?: unknown
     origin?: unknown
+    permissions?: unknown
   },
 ): string {
   let base: Record<string, unknown> = {}
@@ -146,12 +174,38 @@ export function withDeclaration(
   if (declaration.icon !== undefined) {
     next['icon'] = asPanelIcon(declaration.icon)
   }
+  // Normalised through the same reader that enforces it, so what a curious user
+  // reads in manifest.json is exactly the reach the host will honour — a grant
+  // that looks wider on disk than it is in effect would be the worst of both.
+  if (declaration.permissions !== undefined) {
+    next['permissions'] = asPermissions(declaration.permissions)
+  }
   // Written once, at the fork. A later revision that re-declares actions must
   // not clear it: where a panel came from does not change when it is edited.
   if (declaration.origin !== undefined && base['origin'] == null) {
     next['origin'] = declaration.origin
   }
   return `${JSON.stringify(next, null, 2)}\n`
+}
+
+/**
+ * Add one host to a panel's declared reach, leaving the rest of the manifest be.
+ *
+ * This is what "Allow always" writes. It is deliberately the same field the
+ * builder declares rather than a parallel store of user-approved hosts: two
+ * places recording what a panel may reach would eventually disagree, and the
+ * manifest is the one a person can read, diff and revoke.
+ */
+export async function grantHost(
+  panelDir: string,
+  id: string,
+  kind: 'net' | 'embed',
+  host: string,
+): Promise<void> {
+  const { permissions } = await readManifest(panelDir, id)
+  await writeDeclaration(panelDir, {
+    permissions: { ...permissions, [kind]: [...permissions[kind], host] },
+  })
 }
 
 export async function writeDeclaration(
@@ -161,6 +215,7 @@ export async function writeDeclaration(
     dependencies?: readonly string[]
     icon?: unknown
     origin?: unknown
+    permissions?: unknown
   },
 ): Promise<void> {
   const file = join(panelDir, 'manifest.json')

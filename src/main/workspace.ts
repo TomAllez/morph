@@ -10,7 +10,14 @@ import {
   type PanelPlacement,
   type WorkspaceLayout,
 } from '../shared/layout'
-import { LAYERS_DIR, PROJECT_FILE, PROJECT_SCHEMA_VERSION } from '../shared/project'
+import {
+  LAYERS_DIR,
+  PROJECT_CHANNELS,
+  PROJECT_FILE,
+  PROJECT_SCHEMA_VERSION,
+  type ProjectDataSummary,
+} from '../shared/project'
+import { clearProjectData, rotateConversation, type ProjectData } from './projectData'
 
 /**
  * `.layers/` is the whole of a project's saved *machinery* — conversation,
@@ -32,6 +39,8 @@ export const workspacePaths = {
   digest: (project: string) => join(project, LAYERS_DIR, 'digest.md'),
   conversation: (project: string) => join(project, LAYERS_DIR, 'conversation'),
   thread: (project: string) => join(project, LAYERS_DIR, 'conversation', 'thread.jsonl'),
+  /** Threads rotated aside by "new conversation" — inside the gitignored dir. */
+  archive: (project: string) => join(project, LAYERS_DIR, 'conversation', 'archive'),
   panels: (project: string) => join(project, LAYERS_DIR, 'panels'),
   /** The project root itself: dropped files land beside the user's own. */
   files: (project: string) => project,
@@ -48,6 +57,7 @@ const GITIGNORE = `# Local to this machine. Panels and layouts are meant to be c
 # your conversation and per-panel runtime state are not.
 conversation/
 panels/*/state.json
+panels/*/log.jsonl
 `
 
 async function exists(target: string): Promise<boolean> {
@@ -97,6 +107,35 @@ export async function loadConversation(project: string): Promise<StoredMessage[]
 export async function appendMessage(project: string, message: StoredMessage): Promise<void> {
   await mkdir(workspacePaths.conversation(project), { recursive: true })
   await appendFile(workspacePaths.thread(project), `${JSON.stringify(message)}\n`, 'utf8')
+}
+
+/* --------------------------------------------------------- clearing out -- */
+
+/** The paths `projectData.ts` operates on, joined in the one place that may. */
+function projectData(project: string): ProjectData {
+  return {
+    thread: workspacePaths.thread(project),
+    archive: workspacePaths.archive(project),
+    conversation: workspacePaths.conversation(project),
+    panels: workspacePaths.panels(project),
+    layouts: workspacePaths.layouts(project),
+    digest: workspacePaths.digest(project),
+  }
+}
+
+/**
+ * Empty the project, then rebuild the empty shape.
+ *
+ * Panels, transcripts, versions, conversation, layouts and digest go; the
+ * project itself survives and is immediately usable — which is the whole point
+ * of the operation, as against deleting a folder. `scaffold` is what recreates
+ * the directories, so a reset project and a freshly opened one are the same
+ * thing by construction rather than by two functions agreeing.
+ */
+async function resetProject(project: string): Promise<ProjectDataSummary> {
+  const cleared = await clearProjectData(projectData(project))
+  await scaffold(project)
+  return cleared
 }
 
 /* --------------------------------------------------------------- layout -- */
@@ -170,10 +209,50 @@ async function requireProject(value: unknown): Promise<string> {
   return value
 }
 
-export function registerWorkspaceIpc(): void {
+/**
+ * What has to happen elsewhere when a conversation ends.
+ *
+ * Passed in rather than imported: `agent.ts` already imports this module, and
+ * calling back into it would make the cycle. It also states the dependency the
+ * right way round — clearing files is this module's job, and forgetting the
+ * session that was about them is not.
+ */
+export interface WorkspaceHooks {
+  /**
+   * Drop the provider's session for a project, and abort any turn in flight.
+   *
+   * Load-bearing, not tidiness: the session is resumed by id on every turn, so
+   * a thread cleared on disk while the session survived would leave an agent
+   * that still remembers everything you just cleared — and says so.
+   */
+  readonly forgetSession: (project: string) => void
+}
+
+export function registerWorkspaceIpc(hooks: WorkspaceHooks): void {
   ipcMain.handle(CONVERSATION_CHANNELS.load, async (_event, project: unknown) =>
     loadConversation(await requireProject(project)),
   )
+
+  ipcMain.handle(CONVERSATION_CHANNELS.startNew, async (_event, project: unknown) => {
+    const target = await requireProject(project)
+    hooks.forgetSession(target)
+    return rotateConversation(projectData(target), new Date())
+  })
+
+  /**
+   * Handled here rather than in `projects.ts` because this module owns every
+   * path inside a project, and that is the whole of what the operation is.
+   */
+  ipcMain.handle(PROJECT_CHANNELS.reset, async (_event, project: unknown) => {
+    const target = await requireProject(project)
+    hooks.forgetSession(target)
+    // A build already running writes to a directory this is deleting, and will
+    // recreate it if it survives long enough to checkpoint. Rare — it needs a
+    // reset mid-build — and the result is truthful rather than corrupt: a panel
+    // that appears is one that really was being built. Cancelling builders is
+    // its own piece of work.
+    return resetProject(target)
+  })
 
   ipcMain.handle(LAYOUT_CHANNELS.load, async (_event, project: unknown) =>
     loadLayout(await requireProject(project)),

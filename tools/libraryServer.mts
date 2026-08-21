@@ -31,7 +31,7 @@ const ROOT = join(HERE, '..', 'library')
 const TEMPLATES = join(ROOT, 'templates')
 const SUBMISSIONS = join(ROOT, 'submissions')
 
-interface Template {
+export interface Template {
   name: string
   title: string
   description: string
@@ -60,7 +60,13 @@ function parse(source: string): Record<string, unknown> {
   }
 }
 
-async function readTemplate(name: string): Promise<Template | null> {
+/**
+ * Exported so the accept step reports the same version this serves. Two
+ * definitions of "version" would be a real defect, not duplication: the client
+ * caches by version, so a curator told `a91c…` while the server serves `77b2…`
+ * has been misinformed about what anyone will actually fetch.
+ */
+export async function readTemplate(name: string): Promise<Template | null> {
   const dir = join(TEMPLATES, name)
   const code = await readIfPresent(join(dir, 'panel.jsx'))
   // No source, no template. Serving one would produce an empty panel that looks

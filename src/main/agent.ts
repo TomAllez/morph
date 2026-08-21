@@ -7,7 +7,7 @@ import { runTurn, type AgentActions } from './agentClaudeCode'
 import { submitTemplate } from './library'
 import { briefText, buildPanel } from './panelBuilder'
 import { listPanels } from './panelCatalog'
-import { BUILDING_PLACEHOLDER, createPanel, panelDirectory } from './panelRuntime'
+import { BUILDING_PLACEHOLDER, createPanel, panelCalls, panelDirectory } from './panelRuntime'
 import { readTranscript } from './panelTranscript'
 import { loadLayout, workspacePaths } from './workspace'
 
@@ -149,11 +149,22 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null): void {
         // A panel whose frame is closed has nothing to receive the call. Better
         // to say so than to post into the void and report success.
         if (window === null) throw new Error('The workspace window is not open.')
-        window.webContents.send(PANEL_CHANNELS.invoke, { id, name, args })
 
-        // Fire-and-forget by design: an action mutates the panel, and the result
-        // is on screen. Reading it back is what list_panels is for.
-        return `Called ${name} on ${id}.`
+        /**
+         * Waited on, rather than fired and forgotten (DESIGN §13).
+         *
+         * The old rule — an action mutates the panel and the result is on
+         * screen — holds for a button and fails for an action whose purpose is
+         * to answer something the agent cannot see. So the handler's return
+         * value comes back along the same path, and an action that returns
+         * nothing simply resolves empty.
+         */
+        const call = randomUUID()
+        const answer = panelCalls.begin(call, `"${name}" on "${id}"`)
+        window.webContents.send(PANEL_CHANNELS.invoke, { id, name, args, call })
+
+        const value = await answer
+        return value === '' ? `Called ${name} on ${id}.` : value
       },
     }
 

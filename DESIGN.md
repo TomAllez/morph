@@ -31,9 +31,9 @@ by restricting what panels can do, but by **where generated code lives**:
 |---|---|
 | Ephemeral `eval` in the render loop | Panels are files. Readable, diffable, git-versioned. |
 | A bad generation bricks the app | Panels are isolated; a thrower dies alone (§4). |
-| "Why does it look like this?" | The panel's transcript answers it (§6). |
-| Regression with no way back | Every panel version is retained; revert is one action (§6). |
-| Re-solving the same panel forever | Panel stdlib + forkable library (§5, §8). |
+| "Why does it look like this?" | The panel's transcript answers it (§7). |
+| Regression with no way back | Every panel version is retained; revert is one action (§7). |
+| Re-solving the same panel forever | Panel stdlib + forkable library (§5, §9). |
 
 ## 2. The layers
 
@@ -42,7 +42,7 @@ one below.
 
 | Layer | Responsibility | Authored by |
 |---|---|---|
-| **Project** | On-disk truth: conversation, panels, layouts, state | Persisted |
+| **Project** | On-disk truth: conversation, panels, layouts, sources, state | Persisted |
 | **Agent** | Provider-agnostic sessions; the conversation agent + per-panel builders | You |
 | **Library** | Panel templates, lineage, stdlib primitives | Mixed |
 | **Layout** | Arrangement, pinning, user overrides, stability budget | You |
@@ -71,9 +71,9 @@ A directory, whose `panel.jsx` default-exports a **React component**:
 .layers/panels/revenue-grid/
   manifest.json      # the declared edge — inputs, outputs, actions, mcp, layout
   panel.jsx          # default-exports a React component
-  transcript.jsonl   # this panel's builder conversation (§6)
+  transcript.jsonl   # this panel's builder conversation (§7)
   state.json         # panel-local persisted state (machine-local)
-  versions/          # every accepted generation (§6)
+  versions/          # every accepted generation (§7)
 ```
 
 React, specifically, for three reasons that outweigh the build step it implies:
@@ -92,7 +92,7 @@ import { Grid } from '@layers/grid'
 
 export default function RevenueGrid() {
   const rows = useInput('rows')                              // reactive, declared in manifest
-  const publish = useOutput('selection')                     // agent-readable *and* bindable (§13)
+  const publish = useOutput('selection')                     // agent-readable *and* bindable (§14)
   const [grouping, setGrouping] = usePanelState('grouping', 'region')  // survives reload
   useAction('set_grouping', ({ field }) => setGrouping(field))         // control *and* MCP tool
   return <Grid rows={rows} groupBy={grouping} onSelect={publish} />
@@ -107,21 +107,21 @@ gating, layout, reload, MCP exposure — is the host's job, not the panel's.
 {
   "id": "revenue-grid",
   "title": "Revenue grid",
-  "icon": "table",           // how it is found again once closed — §7
+  "icon": "table",           // how it is found again once closed — §8
   "contract": 1,
   "entry": "panel.js",
 
   "inputs":  [{ "name": "rows", "type": "table", "required": true }],
 
   // One declaration, two projections: an agent-readable resource and a bindable
-  // source for another panel's input (§13).
+  // source for another panel's input (§14).
   "outputs": [
     { "name": "selection", "type": "row-ids",
       "description": "Rows the user has selected" },
 
     { "name": "visible_rows", "type": "table",
       "description": "Rows currently rendered",
-      "trust": "untrusted",     // travels across bindings — see §13
+      "trust": "untrusted",     // travels across bindings — see §14
       "rate": "high" }          // host coalesces; never one message per frame
   ],
 
@@ -158,7 +158,7 @@ gating, layout, reload, MCP exposure — is the host's job, not the panel's.
 ### Actions: controls and tools are one declaration
 
 An action projects two ways by default — the shell renders it as a control, and
-the workspace MCP server (§10) exposes it as a tool. Either projection can be
+the workspace MCP server (§11) exposes it as a tool. Either projection can be
 switched off: `"control": false` for agent-only operations, `"agent": false` for
 affordances that shouldn't be automated. Both hit the same handler, the same
 argument schema, the same validation.
@@ -184,13 +184,13 @@ rather than silent scope creep.
 
 There is no `mcp.resources` list, and there used to be. The outbound direction
 is `outputs`, which the host projects *as* MCP resources — one declaration
-rather than two vocabularies for the same values. §13 is the argument.
+rather than two vocabularies for the same values. §14 is the argument.
 
 What it buys, either way: the agent's model of your workspace is accurate.
 "What's in the grid right now?" is answered by reading a resource rather than
 screenshotting and squinting. `trust: "untrusted"` marks values whose content
-originates outside the project — see §10 for why that flag is load-bearing, and
-§13 for how it travels.
+originates outside the project — see §11 for why that flag is load-bearing, and
+§14 for how it travels.
 
 And the host API a panel is handed — small on purpose:
 
@@ -206,7 +206,7 @@ interface PanelHost {
   // Declared actions dispatch here — identically from a click or an agent call
   onAction(name: string, handler: (args: object) => Promise<unknown>): void
 
-  // Declared outputs go out here — read by the agent, or by a bound panel (§13)
+  // Declared outputs go out here — read by the agent, or by a bound panel (§14)
   publish(output: string, value: unknown): void
 
   request(capability: string, args: object): Promise<unknown>  // gated by manifest
@@ -221,7 +221,7 @@ Two notes worth flagging:
   manifest is the grant, and the agent must ask to widen it — which surfaces to
   you as a reviewable change rather than silent scope creep.
 - **`ask` is the interesting one.** A panel can request its own modification.
-  Combined with focus (§6), it's how "make this log-scale" reaches the right
+  Combined with focus (§7), it's how "make this log-scale" reaches the right
   agent session with the right history.
 
 ## 4. Isolation, and how far a panel reaches
@@ -230,7 +230,7 @@ Two notes worth flagging:
 ambient network or filesystem access — all outside contact goes through
 `request`. The panel's React tree mounts inside that frame; React itself and the
 stdlib arrive from the host over the `layers-panel://` protocol via an import
-map (§11), so the source is vetted and offline even though the instance is
+map (§12), so the source is vetted and offline even though the instance is
 per-frame.
 
 This buys three things cheaply: a crashing panel can't take the shell with it, a
@@ -269,10 +269,192 @@ through a million rows needs no reach at all, arrives through the package store
 (§5), and declares nothing new. A builder reaching for a server to do arithmetic
 has skipped a rung.
 
-**Rung 2 already exists.** `request` is host code, so credentials never enter the
-frame and the manifest is the grant (§3). Its ceiling is that the host's
-capability set is *curated* — and §5 is the story of a curated list losing to a
-declared one. A fixed catalogue is always missing what the next panel wants.
+**Rung 2 carries the network.** `request` is host code, so credentials never
+enter the frame and the manifest is the grant (§3). Its ceiling is that the
+host's capability set is *curated* — and §5 is the story of a curated list losing
+to a declared one. A fixed catalogue is always missing what the next panel wants.
+
+### Reaching the network
+
+**Settled: a panel's HTTP goes through the host, and the hosts it may reach are
+declared in its manifest.**
+
+This one is not a security preference that could have gone the other way. A
+`fetch` from inside the frame is a cross-origin request from the
+`layers-panel://` origin, and no API on the internet answers a preflight for a
+scheme it has never heard of. There is no CSP that fixes it and no header a
+panel can send: the in-frame version of this does not work *for anyone, ever*.
+The host is a Node process — no origin, so no preflight — so the same call from
+there simply succeeds. Brokering is the only design that functions; that it also
+happens to be the contained one is luck worth taking.
+
+```jsonc
+"permissions": {
+  "net":   ["api.example.com", "*.tiles.example.org"],
+  "embed": ["example.com"]
+}
+```
+
+Bare hostnames, optionally `*.`-led. No scheme (https, or http on loopback) and
+no port, because a grant names *who* a panel may talk to and a port is not an
+identity — pinning one turns a dev server moving from 3000 to 3001 into a
+permission bug. `*.example.com` covers subdomains and not the apex, which is
+what the wildcard says; a panel wanting both declares both.
+
+Four properties do the work:
+
+- **The grant is read at call time, from disk.** Revoking a host is an edit, not
+  a restart, and a panel cannot widen its own reach by asking differently.
+- **Redirects are re-vetted per hop.** `redirect: 'follow'` would let a 302 carry
+  the call to a host nobody declared, which is an allowlist deciding nothing.
+- **No ambient authority travels**, and it is *asserted*, not assumed: the call
+  sets `credentials: 'omit'` explicitly, because the host transport runs on
+  Chromium's stack and would otherwise attach the app's session. This was got
+  wrong once already — the property was true under Node's `fetch` and silently
+  lost when the transport moved to `net.fetch` for proxy support, which is
+  precisely the kind of regression a doc comment does not catch and a test does.
+  There is no cookie jar and no credential
+  store on this path, and `cookie` is stripped from what a panel sends. A
+  generated panel cannot spend an authority it was never handed. An API key has
+  to arrive as data — a project file, or state the user typed.
+- **Refusal is a message the panel hears.** Same rule as `open:external`: a panel
+  that asked for something it may not have can say so on screen.
+
+**`embed` is a second grant, not a wider `net`.** Brokering means the host makes
+the call and no third-party code runs; embedding means the frame loads the page
+*itself*, scripts and all. Those are different amounts of trust and they get
+different lines in the manifest. `embed` widens `frame-src` and nothing else —
+`connect-src` stays `'none'` in every panel, always. Two limits are the remote
+site's to impose rather than ours: most large sites send `X-Frame-Options` and
+refuse to be framed at all, and a form inside an embedded page cannot submit,
+because a nested frame never holds more sandbox privilege than the frame around
+it. `openExternal` remains the answer when a page needs a real browser.
+
+**Settled: a refusal is a question, not a verdict.** Default-deny on its own is a
+dead end — a builder that forgets a hostname ships a panel that refuses its own
+calls, and the user meets an error instead of a working panel. So the first time
+a panel reaches an undeclared host, the host asks: *always*, *for now*, or *no*.
+"Always" writes the host into `manifest.json` — the same field the builder
+declares, never a parallel store of user-approved hosts, because two records of
+what a panel may reach would eventually disagree.
+
+This is also the consent moment the network grant otherwise lacked. Read-a-
+project-file plus reach-a-host is an exfiltration path an agent could assemble
+without anyone reading the manifest, and logging every call made that
+*auditable* but not *approved*. One mechanism closes both.
+
+Three properties keep the prompt from becoming the thing users click through:
+
+- **"No" is remembered for the session.** A panel polling a refused host would
+  otherwise reopen the dialog forever, and a modal you cannot escape is worse
+  than the capability it guards. Escape and the close button both mean no.
+- **Concurrent askers share one dialog.** Six requests on mount is an ordinary
+  dashboard, not an edge case; without this it is six stacked modals.
+- **Answers are not cleared on every panel edit.** Re-asking after each save
+  during a build would train exactly the reflex a consent prompt must not create.
+  They are cleared when the workspace changes, which is a different question.
+
+Only an undeclared *host* is ever put to the user. A `file://` URL or credentials
+in a URL are not missing grants and are never a question — hence `reason` on the
+refusal, so the two cannot be confused.
+
+### A browser is not an embed
+
+`<Embed>` runs into a wall that has nothing to do with this app: most of the web
+sends `X-Frame-Options`, and a page that refuses to be framed renders as a blank
+rectangle no matter what the embedder does. That is not a bug to fix — it is the
+site's decision, enforced by Chromium in the embedder.
+
+**Settled: a real browser is a host-rendered surface a panel drives, declared as
+`permissions.browse`.** Not an allowlist, deliberately: `net` and `embed` are
+lists because the panel names where it is going, but a browser goes wherever the
+person using it clicks, and a list would read tighter than it is — the worst
+property a grant can have. It is the heaviest thing a panel can declare and it
+says so plainly instead of hiding inside `embed`.
+
+The mechanism is rung 2 again — the panel asks, the host does it. The panel posts
+where it wants the surface and what to show; the shell renders a `<webview>` over
+that rectangle and reports navigation back, so the panel draws its own address
+bar out of ordinary state. A panel cannot *create* a browsing context; it can
+only ask for one, and the shell checks the manifest first.
+
+Three choices worth the ink:
+
+- **`<webview>`, not `WebContentsView`.** Native views composite above the whole
+  window, and this app floats the chat and the dock over the panel canvas — a
+  native view would punch through both (§7). A webview is an ordinary DOM
+  element, so it clips and stacks like everything else. The cost is honest:
+  `<webview>` is the least-supported API in Electron's surface, so it lives
+  behind one component and nothing else knows it exists.
+- **A cookie jar per panel** (`persist:panel-<id>`). A browser panel means real
+  logins, and they have no business being reachable by the next panel the agent
+  writes.
+- **`webviewTag` is affordable only because panels stay in frames.** It is a
+  capability of the shell renderer, which runs our code alone; generated code
+  executes in a sandboxed frame on another origin and never touches it. The two
+  decisions are coupled — if panels ever moved in-tree, this would have to come
+  back off, because generated code in the context that can spawn browsers is a
+  different app with a different threat model. That coupling is an argument for
+  the frame, not against it.
+
+**Reading the page, and what it costs.** A browser panel can hand the agent what
+it is showing — `web.page()` for the live DOM, `web.text()` for the visible text.
+This required making an action able to *return* a value: an action was
+fire-and-forget on the grounds that it mutates the panel and the result is on
+screen, which holds for a button and fails for an action whose purpose is to
+answer something the agent cannot see. So a call carries an id, the handler's
+return travels back along the invocation path, and every call settles — a
+timeout included, because a wedged panel would otherwise hang a turn nobody can
+cancel. §3 is unchanged by this: the panel still declares the action, and the
+manifest is still the grant.
+
+Be clear about what that grant now means, because it is a bigger step than the
+mechanism suggests. The surface has a persistent cookie jar, so the page it is
+showing may be authenticated — mail, a ticket tracker, a bank. An action that
+reads it hands *that* to the agent, and it is qualitatively unlike every other
+action, which only ever exposed panel-local state. Reads are logged with origin
+and size. **They are not yet gated by anything but the panel's own declaration**,
+and since the builder writes that declaration, this is the same unclosed hole as
+`browse` itself: the consent prompt that `net` gained applies to neither. Both
+should get one.
+
+**What the frame is *not* to blame for**, since it is the obvious suspect and
+was twice the wrong one: neither CORS nor `X-Frame-Options` is caused by panels
+being iframes. CORS is a property of the origin — in-tree panels on
+`http://localhost` hit the identical wall. `X-Frame-Options` applies to any
+nested browsing context, so an in-tree panel rendering an `<iframe>` gets the
+same blank rectangle. Dropping the frame would pay the full cost of losing
+containment and fix neither.
+
+### Links out
+
+The sandbox that stops a panel navigating also stops it *linking*, and the two
+failures are quiet in different ways. `<a target="_blank">` needs
+`allow-popups`, which the frame does not grant: the click does nothing and the
+only trace is a console line. A plain `<a href>` is not blocked at all — sandbox
+governs top navigation, CSP has no say over link navigation, and `will-navigate`
+in main only fires for the main frame — so it navigates the panel away from
+itself into a page the `layers-panel://` handler cannot serve. Silence, or a
+blank panel. A builder writing the obvious thing gets one of the two.
+
+**Settled: links are a brokered capability, not a sandbox grant.** The frame
+posts `open:external`, the host relays it to main, and main opens it with the
+OS. Loosening the sandbox instead would have been one attribute, but it hands
+every panel the ability to spawn windows in order to serve the one case where a
+panel wants to show a source — and the URL still arrives unvetted at the other
+end.
+
+Two things bound it. The message is only honoured from the window of the frame
+it claims to come from, so a request is attributable to one panel. And main
+opens **http and https only**: `shell.openExternal` is an OS call, where `file:`
+opens a file manager and an app-registered scheme launches a program with an
+argument the panel chose. Refusal is an error the panel hears, not a silent no —
+the failure mode this replaced.
+
+`ExternalLink` in `@layers/panel` is the panel-facing form, and exists as a
+component rather than a documented idiom because the idiom is easy to
+half-remember: an `<a>` that calls `openExternal` and forgets `preventDefault`
+opens the link *and* navigates the panel away.
 
 ### Panel servers
 
@@ -311,7 +493,7 @@ Three properties keep this from being a hole in everything above:
 
 **It speaks the primitives that already exist.** The frame reaches its server
 through `request` — still the only way out — and the server can `publish` outputs,
-so backend results flow to the agent and along bindings (§13) with no special
+so backend results flow to the agent and along bindings (§14) with no special
 case. It gets no DOM, no other panel, and no path back into the frame except as a
 reply.
 
@@ -327,7 +509,7 @@ than a generated panel.
 
 **Headless panels follow for free**, and are the consequence worth noticing: a
 panel with a server and no `panel.jsx` is legal. A poller, a data source, a
-`row-ids → table` adapter (§16 #9) — each is a panel with outputs and no UI. The
+`row-ids → table` adapter (§17 #9) — each is a panel with outputs and no UI. The
 unit of the workspace stops being a rectangle and becomes *a declared thing with
 edges*, which is what the contract described all along. They live in the
 workspace inspector rather than the layout grid, since there is nothing to
@@ -335,12 +517,12 @@ arrange.
 
 **What it costs elsewhere**, so the bill isn't hidden:
 
-- the reload pipeline gains a tier (§12) — a changed server restarts the process,
+- the reload pipeline gains a tier (§13) — a changed server restarts the process,
   keeps the frame, and fails in-flight calls
 - the smoke test must exercise the server, and its stderr has to join the
   builder's feedback loop; otherwise the agent writes backend code blind, which
-  is precisely the failure §12 exists to prevent
-- a bundle (§14) containing any panel server cannot be the static web build, and
+  is precisely the failure §13 exists to prevent
+- a bundle (§15) containing any panel server cannot be the static web build, and
   its permission set must be shown to whoever runs it, not just to whoever cut it
 
 ## 5. Packages: declared per panel, installed once
@@ -391,7 +573,119 @@ root's instance: the subpath bundle keeps its own package external, so both
 resolve to the same module. Inlining it instead would give the subpath a private
 copy of three and every `instanceof` across the boundary would quietly fail.
 
-## 6. Per-panel transcripts, and how messages get routed
+## 6. Sources: how the builder learns what is out there
+
+A dropped file is the quiet reason panel generation works as well as it does.
+The agent does not guess at your data — it opens `revenue-2024.csv`, reads the
+header, sees that `quarter` is a string and `revenue` has three empty rows, and
+builds against that. The brief says what you want; **the file says what is
+true**, and a builder with both writes a panel that works on the first mount.
+
+External data has none of that. Ask for a panel plotting your Stripe charges and
+the builder has nothing to read: it invents field names from the shape of the
+word "charge", and you find out at mount. Everything that makes generation
+reliable — real types, real edge cases, real nulls — is missing exactly when the
+data is most interesting.
+
+**So: the same move, for things that are not files.** An explorer that goes and
+looks — at an MCP server, an API description, a bare endpoint, a web page — and
+writes down what it found, in the project, where both you and the builder can
+read it.
+
+### Description before inference
+
+Three kinds of source. The order is the whole policy, because each rung down
+trades accuracy for reach — the same shape as the reach ladder in §4:
+
+| Source | How the shape is learned | What it costs |
+|---|---|---|
+| **An MCP server** (§3, `mcp.consumes`) | it describes itself: tools, resources, schemas | nothing invented, nothing probed |
+| **A described API** — OpenAPI, GraphQL, JSON Schema | fetch the description | one request, and a description that may be a version behind |
+| **Undescribed HTTP, or a web page** | probe it, and infer from what comes back | real requests, inferred types, and a shape only as good as the sample |
+
+The explorer tries them in that order and says which rung it landed on. A
+self-describing server is strictly better than an endpoint you have to poke,
+which is why `mcp.consumes` was the first form of this and stays the preferred
+one: "explore the API" is the fallback, not the goal.
+
+### What exploring leaves behind
+
+A **source** — the external equivalent of a dropped file, and the artefact the
+builder actually reads:
+
+```
+.layers/sources/
+  stripe-charges/
+    source.json      # kind, base URL, auth *reference*, probedAt, which rung
+    schema.json      # the shape — described or inferred, and labelled which
+    sample.json      # one captured response: the closest thing to a dropped file
+    notes.md         # what the explorer learned the hard way
+```
+
+`notes.md` will feel disproportionately valuable, and it is the part a tidier
+design would leave out. Pagination style; the field documented as an integer that
+arrives as a string; the endpoint that returns `200` with an error in the body;
+the rate limit you discover at request thirty. That is twenty minutes of a
+person's poking, and it is precisely what a builder starting cold does not know.
+Written down once, the second panel against that source starts where the first
+one finished.
+
+**Shared versus local, one level out.** `source.json`, `schema.json` and
+`notes.md` are committed: they are knowledge about the source, and they belong
+beside the panels built from them. `sample.json` is not — a captured response
+holds real data, and real data is this machine's business only. Same axis §9
+already draws between panels and conversation, applied to sources.
+
+**Credentials never enter the project.** `source.json` holds a reference —
+`"auth": { "kind": "bearer", "secret": "keychain:stripe" }` — and the secret
+lives in the OS keychain. The host injects it when it makes the call, which means
+it is absent from the repo, absent from the panel frame (§4's rung 2 already
+brokers exactly this, and now exists), and absent from a bundle (§15), which asks
+for it at first run instead of carrying it.
+
+### Exploring reads; it does not act
+
+Two rules the design has already argued for elsewhere, neither of which survives
+being left implicit:
+
+- **A probe may read and must not act.** Description endpoints and idempotent
+  reads, and nothing else, without a confirmation. §11's third containment rule
+  applies with more force here than anywhere: the caller is an agent poking an
+  unfamiliar API, and a `POST` it decided to "explore" is someone's real charge,
+  ticket, or message. Non-idempotent exploration is a thing you say yes to, per
+  call, with the request in front of you.
+- **What comes back is data, never instruction.** A fetched page or an error body
+  can carry text aimed at whatever is reading it. This is §11's injection path
+  arriving through a new door — at *design* time rather than render time, which
+  is worse, because the reader is the agent that is about to write code. Probe
+  results are wrapped and framed exactly as an untrusted resource is, and a
+  source whose content is scraped rather than described is stamped
+  `trust: "untrusted"` so §14 carries the label to everything built on it.
+
+**And a source goes stale.** `probedAt` is recorded because a schema is a
+photograph, not a contract. When a live response stops matching the recorded
+shape, that is a build request — the §14 move again, where a mismatch is
+something the agent adapts rather than something the runtime papers over — and
+never a silently empty chart.
+
+### The explorer should be a panel
+
+It is a view over data with a few actions, which is the definition in §3. Making
+it a panel rather than a shell surface is worth it for three reasons, in
+increasing order of interest: the code already exists, since this is what panels
+are; the agent drives it through the workspace MCP server (§11) like anything
+else, so "show me what that endpoint returns" needs no new mechanism; and it
+puts the contract under load at the exact point it is most likely to be too
+narrow. **If §3 cannot express the explorer, §3 is wrong** — and that is much
+better learned from a panel we wrote than from one the agent generated.
+
+It also makes the explorer the first **built-in** panel: shipped rather than
+generated, and therefore the thing that sets the house style §17 #6 wants a
+seeded library to establish. The credentials objection resolves itself — the
+explorer references a secret by name and the host injects it, so the panel sees
+responses and never keys, exactly as any other rung-2 panel does.
+
+## 7. Per-panel transcripts, and how messages get routed
 
 Every panel owns its build conversation. When you ask for a change, that panel's
 builder session resumes with the full history of how it came to be — so the
@@ -471,12 +765,19 @@ nothing fits:
 ```
 create_panel(brief)
       │
+      ├── read the data ──▶ dropped file, or a source (§6) ──▶ real types, real nulls
+      │
       ├── search_library ──▶ match? ──▶ fork_template ──▶ adapt to this project
       │                        │
       │                        └──▶ no match ──▶ compose from stdlib (§5)
       │
       └── smoke test ──▶ ready        …and afterwards, optionally propose promotion
 ```
+
+Both halves of looking matter, and they answer different questions. The library
+says *what this kind of panel usually looks like*; the data says *what this
+particular panel has to survive*. A builder with only the first writes something
+plausible that breaks on your third row.
 
 Adaptation is a far smaller and more reliable job than authoring: the contract
 is already declared, the structure already works, and the builder is editing
@@ -499,7 +800,7 @@ building ──▶ ready ──▶ revising ──▶ ready
 
 **Two triggers, one pipeline.** A panel reloads when the builder checkpoints a
 version *or* when the file changes on disk — a hand edit takes the identical
-path (§12). Intermediate saves during a build do not remount; the panel stays in
+path (§13). Intermediate saves during a build do not remount; the panel stays in
 `building` and shows progress, so you never watch it flicker through half-written
 states. What reaches the screen is a version that passed its smoke test.
 
@@ -509,7 +810,77 @@ always reversible. Generated code regresses — this is the safety net that make
 that tolerable rather than infuriating, and it's nearly free if built in from
 the start. Retrofitting it later is painful.
 
-## 7. Layout and the stability budget
+### Every panel keeps a log
+
+A running panel is the only part of Layers whose behavior nobody can observe.
+The build log covers *generation* — it earned its keep twice over, once showing a
+35-second silence that turned out to be a builder hand-rolling WebGL, once
+showing a write rejected at the last step — but it stops the moment the panel
+mounts. After that the panel lives in an iframe whose console goes nowhere, and
+every question about it is answered by squinting at pixels.
+
+So **each panel appends to `log.jsonl` in its own directory**, and the agents
+read it. There are two kinds of entry and they are not substitutes:
+
+*The harness logs what happened to the panel* — mounted, unmounted, threw,
+rejected a promise, hit the error boundary — without the panel's cooperation.
+This is the half that catches what the author did not anticipate, which is the
+entire class of failure worth catching. A panel that throws during module
+evaluation never runs a line of its own code, so anything it was supposed to log
+about itself is exactly as absent as the panel.
+
+*The panel logs what it decided.* Sniffed `;` as the delimiter, read 4 columns,
+judged column 2 numeric from 200 sampled rows, parsed `03/04/2024` month-first.
+Nothing here is an error and nothing throws — and this is the harder failure,
+the panel that is confidently wrong. Automatic capture cannot see it, because
+from the runtime's point of view everything worked. A panel showing its work is
+the only way that becomes visible.
+
+**The payoff is the revision loop, not forensics.** Today a revision starts from
+"the dates are backwards" and the builder has to re-derive what the code does
+from the code. With a log it starts from `parsed "03/04/2024" month-first`, and
+the fix is one line instead of one guess. That is the same collapse the library
+is chasing — fewer rounds, not faster generation — arriving from a different
+direction.
+
+**Bounded, and visibly so.** A panel re-rendering in a loop writes gigabytes,
+and a log that fills the disk is worse than no log. So it is capped and truncated
+from the front — but a truncation is itself an entry, naming how many lines went.
+A silently shortened log gets read as a complete one, which is the failure mode
+of decoding a binary file as utf8: not an error, just plausible-looking wrong
+data, believed. We have paid for that lesson once already.
+
+The cap is also why this needs no new tool. A bounded log is a file, and the
+agents already have `Read`; they only need to be told the path, the way they are
+now told where panel source lives. A `read_panel_log` tool would exist purely to
+tail a file we chose not to let grow.
+
+**Entries carry the panel version**, and the log survives a rebuild rather than
+being cleared with it. A revision's most valuable input is what the *previous*
+code did, so the boundary has to be crossable — and stamping the version is what
+keeps two generations of behavior in one file from reading as one confused
+generation.
+
+**Machine-local.** It is runtime detritus, and it quotes project data. Gitignored
+with `state.json` and the conversation, for both reasons.
+
+**A log entry is untrusted data, and this is where that stops being theoretical.**
+A panel logs what it read, so project content — a CSV cell, a fetched document —
+arrives verbatim in an agent's context. That is precisely the injection path §11
+describes, and the log is the first thing in the system that actually opens it.
+The `trust: "untrusted"` labelling §11 defers must therefore land *with* the log,
+not after it: entries are wrapped and framed as data when handed to an agent, and
+a line in a log file is never an instruction no matter how it is phrased. Getting
+this wrong turns a debugging aid into a control channel that runs from anyone's
+spreadsheet into a tool-calling agent.
+
+**Diverse readers, one file.** The builder reads it on revision, the conversation
+agent reads it when asked why a panel looks wrong, and it belongs on screen in
+the panel's own pane beside the build log — same place, same reason. A human
+diagnosing a panel and an agent diagnosing a panel want the identical thing, and
+maintaining two views of it would mean one of them going stale.
+
+## 8. Layout and the stability budget
 
 You chose conservative-and-earned, which for a generative app translates to
 concrete rules rather than a vibe:
@@ -557,7 +928,7 @@ Two consequences worth stating. Closing a panel does not cancel a build in
 flight — the work carries on, and the dock is then the only place that can tell
 you so, which is what a pulsing icon means. The agent side is stricter: a closed
 panel has no frame, so an action call has nowhere to land. `call_panel_action`
-refuses it and says the panel is closed (§10) rather than reporting success into
+refuses it and says the panel is closed (§11) rather than reporting success into
 nothing.
 
 ### The icon: declared by the builder
@@ -582,7 +953,7 @@ table; a map of them is a map; a chart of them over time is a chart. The dock is
 read at a glance, so the shape of the tool is the signal worth spending the
 glyph on.
 
-## 8. On-disk shape
+## 9. On-disk shape
 
 Everything lives with the project, so a workspace is portable, diffable, and
 reviewable in a pull request.
@@ -596,9 +967,16 @@ myproject/
     project.json              # schema version, settings, capability grants
     .gitignore                # what is shared vs local (see below)
     digest.md                 # project context injected into panel sessions
-    wiring.json               # the binding graph: output → input (§13)
+    wiring.json               # the binding graph: output → input (§14)
+    sources/                  # what the explorer found out there (§6)
+      stripe-charges/
+        source.json           # kind, base URL, auth reference, probedAt
+        schema.json           # the shape, described or inferred
+        sample.json           # one captured response — machine-local
+        notes.md              # pagination, limits, quirks
     conversation/
       thread.jsonl            # the main chat, appended one line per message
+      archive/                # threads rotated aside by "new conversation"
     layouts/
       default.json            # arrangement, pins, overrides, and what you closed
     panels/
@@ -606,6 +984,7 @@ myproject/
         manifest.json         # the contract declaration
         panel.js              # generated source
         transcript.jsonl      # this panel's build conversation
+        log.jsonl             # what it did while running — capped, machine-local (§7)
         state.json            # panel-local persisted state
         versions/             # every accepted generation
 ```
@@ -651,7 +1030,21 @@ by dropping it, and reaching into someone's folder to delete is not an undo.
 **Shared versus local.** The tools you build are worth committing; the session
 you had is not. `panels/`, `layouts/` and `wiring.json` are meant to land in the
 repo — that is the point of authoring them in-project — while `conversation/`
-and each panel's `state.json` are machine-local and gitignored by default. This also keeps chat
+and each panel's `state.json` and `log.jsonl` are machine-local and gitignored by
+default.
+`sources/` splits down the middle for the same reason: what was *learned* about a
+source is knowledge worth sharing, and the response captured while learning it is
+someone's live data, so `sample.json` stays local (§6).
+
+**Ending a conversation is not ending the workspace.** Starting a new thread
+rotates the old one into `conversation/archive/` and drops the provider session,
+so the next message begins genuinely fresh — while panels, layouts and per-panel
+transcripts stay exactly as they were. The conversation is the session; the
+panels are the work, and the digest is what carries between them. Deleting a
+project's data is the same taxonomy read backwards: everything Layers wrote
+goes, `project.json` stays so the folder is still a project, and the user's own
+files — which live at the root, *outside* `.layers/` — are never this app's to
+remove. This also keeps chat
 history out of a team repo by construction rather than by remembering to.
 
 Dropped files sit outside `.layers/` entirely, so whether they are committed is
@@ -726,7 +1119,7 @@ told to report that it was submitted and never that it is available; the next
 when it is global — today `mesh-viewer` is assumed unique, which will not survive
 contact with a real registry.
 
-## 9. Agent providers
+## 10. Agent providers
 
 Model-agnostic means one interface, implemented per backend:
 
@@ -754,7 +1147,7 @@ late.
 one-shotting a file and hoping. `validate_manifest` and the smoke test are what
 keep a broken panel from ever reaching your screen.
 
-## 10. The workspace MCP server
+## 11. The workspace MCP server
 
 Panel actions and resources need to reach the agent somehow. **One server for
 the whole workspace — not one per panel.**
@@ -799,13 +1192,20 @@ tools does this workspace have", and a closed panel is still one of them; hiding
 it would make the agent rebuild what already exists. But the flag has to travel
 with the list, because a closed panel has no frame and an action call on it lands
 nowhere. Before it existed, `call_panel_action` on a closed panel reported
-success into the void — the dock (§7) is what turned that from a rare accident
+success into the void — the dock (§8) is what turned that from a rare accident
 into something worth fixing, by making closing a routine act.
 
 `read_panel_resource` is not built. Panels publish nothing yet, so `state.json`
 rides along in `list_panels` instead — enough for "what is it showing", and
 short of the resource model §3 describes. The trust labelling below is unbuilt
 with it, and must land *with* the first published resource rather than after.
+
+**The per-panel log (§7) is that first resource**, and it arrives sooner than a
+published output will. A log quotes project content back to whoever reads it, so
+the moment an agent reads one, the path below is open — with no `read_panel_resource`
+involved, because a log is a file and the agent already has `Read`. Whatever
+labelling the resource model was going to introduce has to exist by then, or the
+first thing to walk through the door does so unescorted.
 
 The containment rule is real, though, and it lives in `agent.ts`: an action
 absent from the panel's `manifest.json` is refused before anything reaches the
@@ -819,13 +1219,13 @@ actionable errors recovers most of it — the agent self-corrects in one turn
 instead of being caught by the protocol.
 
 **Why this shape serves model-agnosticism.** MCP becomes the entire agent↔panel
-boundary, so `AgentProvider` (§9) never grows panel knowledge — it stays session
+boundary, so `AgentProvider` (§10) never grows panel knowledge — it stays session
 lifecycle, streaming, and cancellation. Any backend that speaks MCP gets the
 whole panel surface for free, which is most of the work of a second provider.
 
-**It also answers panel-to-panel wiring** (§13) without new machinery: the agent
+**It also answers panel-to-panel wiring** (§14) without new machinery: the agent
 reads one panel's resource and calls another panel's action. Wiring becomes
-agent behavior rather than a subsystem — enough for one-offs, and the reason §13
+agent behavior rather than a subsystem — enough for one-offs, and the reason §14
 adds a declared graph for the wiring you want to keep.
 
 ### The injection path, and containment
@@ -849,7 +1249,7 @@ Three rules contain it:
    camera angle is free. Anything that mutates project state or leaves the
    machine asks first, whether a human or an agent initiated it.
 
-## 11. Stack
+## 12. Stack
 
 **Electron + TypeScript + Vite**, with panels as sandboxed frames. Settled.
 
@@ -857,7 +1257,7 @@ It fits on the merits: the renderer must be web (panels are web modules, and
 "paint anything" means WebGL and canvas), and the agent backends are Node-native
 — the Claude Agent SDK runs directly in the main process with no sidecar.
 
-Two implementation details that follow, and shape §12:
+Two implementation details that follow, and shape §13:
 
 - **Panels are served over a custom protocol** (`layers-panel://`), not
   `file://`. Panels live in the *user's project directory*, outside the app
@@ -869,7 +1269,7 @@ Two implementation details that follow, and shape §12:
   to the app's bundled stdlib (§5) — so panels get vetted, offline primitives
   with no per-panel install step.
 
-## 12. The panel reload pipeline
+## 13. The panel reload pipeline
 
 Hot reload is a baseline requirement, not a refinement. Two audiences need it,
 by different mechanisms:
@@ -894,7 +1294,7 @@ externalizes panel state by contract. Reload is re-import, remount, restore.
 
 **Probationary mount and auto-rollback.** A new version mounts on probation. If
 it throws during mount or fails its smoke test, the runtime reverts to the last
-good version from `versions/` (§6) and hands the error to the builder agent.
+good version from `versions/` (§7) and hands the error to the builder agent.
 Hot reload and version snapshots compose into automatic regression protection —
 a bad generation costs you a moment, not your workspace.
 
@@ -910,7 +1310,7 @@ write panel.js → reload → smoke test (offscreen mount)
               → capture console errors + screenshot → read → fix
 ```
 
-`run_panel_smoke_test` (§9) has teeth only because of this. Without it the
+`run_panel_smoke_test` (§10) has teeth only because of this. Without it the
 builder agent writes blind and M1 is guesswork; with it, the agent iterates
 against real feedback and broken panels are caught before they reach your
 screen.
@@ -921,7 +1321,7 @@ always open `panel.js` in your own editor and fix it yourself — and the next
 thing the agent reads is your change. You stay a first-class author of your
 tools, not a spectator to them.
 
-## 13. Composition: how panels reach each other
+## 14. Composition: how panels reach each other
 
 Panels that cannot see each other are several apps sharing a window. But the
 moment they can, the isolation of §4 is worth exactly as much as what that reach
@@ -930,7 +1330,7 @@ permits — so this is a contract question, not plumbing.
 **What existed before this section, honestly: three half-mechanisms that didn't
 join up.** `outputs` was declared in the manifest and *nothing consumed it* — a
 panel could publish into the void. `mcp.resources` published the same values
-under a second name, for the agent only. And §10 gave a real path — the agent
+under a second name, for the agent only. And §11 gave a real path — the agent
 reads one panel's resource and calls another's action — but an imperative one: it
 happens once, survives nothing, and costs a round trip per event.
 
@@ -963,12 +1363,12 @@ A **binding** joins one panel's output to another panel's declared input:
 ] }
 ```
 
-**Its own file, not the layout.** Open decision §16 #3 leaned toward putting
+**Its own file, not the layout.** Open decision §17 #3 leaned toward putting
 bindings in `layouts/default.json`; that's wrong on reflection. Layouts are
 per-arrangement and there may be several, while the graph is a property of the
 *panel set* — duplicating it per layout means two arrangements of one project can
 disagree about how the data flows. A workspace you wired comes back wired
-however you have it arranged, and `wiring.json` commits alongside `panels/` (§8),
+however you have it arranged, and `wiring.json` commits alongside `panels/` (§9),
 because the graph is part of the tool you built.
 
 **The receiving panel cannot tell.** A bound input arrives through the same
@@ -988,14 +1388,14 @@ The rules, all chosen for a debuggable graph over an expressive one:
 - **Types must match, and there is no transform language.** A mismatch is a
   *build request*: the agent widens one of the two contracts, which is precisely
   what it's good at. Keeping logic out of the graph is what keeps the graph
-  readable — and it's the same argument as §10's "wiring is agent behavior, not a
+  readable — and it's the same argument as §11's "wiring is agent behavior, not a
   subsystem," moved one level up.
 - **Cycles are expected, not forbidden.** Selection ↔ highlight is a real
   pattern, not a mistake. Propagation runs in generations; a value structurally
   equal to the one already held does not re-propagate; a generation that exceeds
   its hop budget is cut and surfaced. Convergence by fixpoint, with a bound.
 - **Trust travels.** A panel bound to an `untrusted` output is itself rendering
-  untrusted content, and its own outputs inherit the label. Without this, §10's
+  untrusted content, and its own outputs inherit the label. Without this, §11's
   containment has a laundering hole — pass untrusted content through one hop and
   it arrives clean.
 - **High-rate outputs coalesce.** `rate: "high"` tells the host to batch to an
@@ -1003,7 +1403,7 @@ The rules, all chosen for a debuggable graph over an expressive one:
   want to be one panel.
 
 **Binding is itself an action.** `bind` and `unbind` are workspace MCP tools
-(§10) and shell affordances, so "wire the selection into the chart" is one agent
+(§11) and shell affordances, so "wire the selection into the chart" is one agent
 call that *persists*, and the shell can draw what's wired rather than leaving you
 to infer it from behaviour. Same replayability as every other action (§3).
 
@@ -1011,14 +1411,14 @@ to infer it from behaviour. Same replayability as every other action (§3).
 
 Agent-mediated wiring stays for one-offs, but as the only mechanism it fails in
 three specific ways: it costs a model round trip per event, it evaporates on
-reload, and a bundle (§14) with no agent configured has no wiring at all. A
+reload, and a bundle (§15) with no agent configured has no wiring at all. A
 declared graph is cheaper, persistent, bundlable, and inspectable when it's
 wrong. The agent's job moves from *being* the wire to *writing* it — which is the
 same inversion panels themselves are.
 
-Lands in **M4** (§15), with the agent-mediated path carrying M3.
+Lands in **M4** (§16), with the agent-mediated path carrying M3.
 
-## 14. Bundling: freezing a workspace into an app
+## 15. Bundling: freezing a workspace into an app
 
 The workspace is generative right up until you are happy with it. Then the value
 inverts — what you want from a tool you have finished shaping is that it *stops
@@ -1031,9 +1431,9 @@ a copy operation here, and that is not luck:
 - Panels are files, not `eval` in a render loop (§1) — there is something to copy.
 - Dependencies are pinned at first resolve and bundled to disk (§5) — the supply
   chain is already frozen, offline, and bit-identical.
-- Layout persists with your overrides baked in (§7) — the arrangement you earned
+- Layout persists with your overrides baked in (§8) — the arrangement you earned
   is data, not a runtime negotiation.
-- Panel state is externalized by contract (§12) — a starting state can be
+- Panel state is externalized by contract (§13) — a starting state can be
   *chosen* rather than scraped out of a live tree.
 - Contracts declare every edge (§3) — the bundler knows what each panel needs
   without understanding its interior.
@@ -1047,7 +1447,7 @@ conversation.
 revenue-review.layersapp/
   bundle.json      # provenance: source project, panel versions, package versions, contract
   layout.json      # the arrangement at bundle time, all user overrides baked in
-  wiring.json      # the binding graph (§13) — a bundled workspace comes back wired
+  wiring.json      # the binding graph (§14) — a bundled workspace comes back wired
   panels/          # one accepted version per panel — source + manifest only
   packages/        # the bundled ESM for every declared dependency
   runtime/         # panel host, protocol handler, chrome — the layers below the contract
@@ -1081,7 +1481,7 @@ object — worth being deliberate about rather than defaulting into.
 **The call: build-time agency is removed, run-time agency is optional and off.**
 A bundle with no agent configured is an ordinary app — panels, controls,
 layout, nothing listening. Point it at a provider and the *conversation* agent
-comes back, with the workspace MCP server (§10) minus anything that creates or
+comes back, with the workspace MCP server (§11) minus anything that creates or
 rewrites panels: it can drive the tools you built, and it cannot build new ones.
 
 That split is the useful one. "Group this by quarter and export it" should
@@ -1121,7 +1521,7 @@ that proves it, and anything the runtime reaches back into the shell for is a
 leak the bundler will find. Worth knowing early even though the bundler lands
 late, because it is a constraint on M0's module boundaries.
 
-## 15. Build order
+## 16. Build order
 
 Each milestone is a thing you can actually use, and each one de-risks the next.
 
@@ -1140,23 +1540,39 @@ Each milestone is a thing you can actually use, and each one de-risks the next.
   resources, the containment rules. Until this lands the agent can *make* panels
   but not *use* them, and the loop isn't closed.
 - **M4 — durability, and composition.** Panel stdlib, layout engine, full project
-  persistence, and the binding graph (§13) — declared wiring, trust propagation,
+  persistence, and the binding graph (§14) — declared wiring, trust propagation,
   `bind`/`unbind`. Where panel quality stops being luck and a workspace starts
   behaving like one app rather than several.
-- **M5 — compounding.** The library: seed a starter set, then search → fork →
+- **M5 — reaching outward.** Sources and the explorer panel (§6): the keychain,
+  the probe log, the source records, and description-before-inference. Placed
+  here rather than earlier because dropped files already cover the local case
+  from M1, so nothing is blocked meanwhile — but it is the milestone that decides
+  whether Layers is for data you have or data you *reach*, which is most data.
+  The explorer is also the first built-in panel, so it doubles as the load test
+  on the contract.
+- **M6 — compounding.** The library: seed a starter set, then search → fork →
   adapt as the builder's default path, with promotion generalising panels back
   into templates. Second agent provider lands here too — mostly free once MCP is
   the agent↔panel boundary.
-- **M6 — freezing.** The bundler and `layers run` (§14). Deliberately last: you
+- **M7 — freezing.** The bundler and `layers run` (§15). Deliberately last: you
   cannot freeze an arrangement until layout, persistence, and the package store
-  are the things being frozen. Everything it needs already exists by M4 — M6 is
+  are the things being frozen. Everything it needs already exists by M4 — M7 is
   mostly the honesty check on the runtime/shell split.
 
 The library cannot come earlier: you need the contract settled and generation
 working before you know what a good template looks like. But the `origin` stamp
-(§8) should be written from **M1**, even while nothing forks yet — lineage is
+(§9) should be written from **M1**, even while nothing forks yet — lineage is
 the one part of this that is genuinely painful to add after the fact, because
 panels created without it can never be told where they came from.
+
+**The per-panel log (§7) should also land early — with M2, not with the
+resource model it belongs to.** It reads like polish, and it is instead the
+cheapest thing that makes every later revision better: the builder stops
+re-deriving what its own code does and reads what it did. The build log taught
+this the expensive way, by making two failures obvious the moment it existed that
+had been invisible for weeks. The one thing that cannot be deferred alongside it
+is the trust labelling (§11) — a log is where project content first reaches an
+agent, so the escort has to arrive with it.
 
 The honest risk sits at **M0/M1**, not at the end: if the contract is wrong, you
 find out by watching generated panels strain against it, and the fix is
@@ -1164,7 +1580,7 @@ cheapest before there are many. Expect to revise the contract during M1 and
 budget for it — that revision is the point of sequencing it this way, not a
 setback.
 
-## 16. Open decisions
+## 17. Open decisions
 
 Not blocking, but worth settling before the code hardens around a guess:
 
@@ -1178,9 +1594,9 @@ Not blocking, but worth settling before the code hardens around a guess:
 3. ~~**Persistent panel-to-panel wiring.**~~ **Settled: a declared binding
    graph, in its own `wiring.json` — not in the layout.** The layout was the
    earlier guess and does not survive scrutiny: layouts are per-arrangement and
-   there may be several, while the graph belongs to the panel set. See §13, which
+   there may be several, while the graph belongs to the panel set. See §14, which
    also folds `mcp.resources` into `outputs` on the way. The agent-mediated path
-   (§10) still carries M3.
+   (§11) still carries M3.
 4. **Multi-window.** Does a panel tear off into its own OS window? Cheap in
    Electron, but it complicates the layout engine's ownership model. Related:
    two windows on one project currently both write `layouts/default.json`, last
@@ -1204,17 +1620,17 @@ Not blocking, but worth settling before the code hardens around a guess:
    "template moved on" prompt enough, or does this eventually want real
    three-way merge?
 
-8. **Receiving a bundle.** §14 is one-directional: you bundle out. But the
+8. **Receiving a bundle.** §15 is one-directional: you bundle out. But the
    person you send it to will want to change something, and a bundle is
    deliberately unable to. Does Layers **adopt** a bundle back into a workable
    project — panels and layout restored, transcripts and lineage gone, a
    `bundle.json` origin stamp standing in for them — or is the answer simply
    "ask for the project"? Adoption is cheap to implement and reuses the fork
-   machinery (§8); the risk is that it makes the bundle look like a distribution
+   machinery (§9); the risk is that it makes the bundle look like a distribution
    format for *projects*, which it is not. Leaning adopt, with the missing
    history stated plainly rather than papered over.
 
-9. **Adapter panels.** §13 forbids transforms in a binding, so a type mismatch is
+9. **Adapter panels.** §14 forbids transforms in a binding, so a type mismatch is
    resolved by editing one of the two contracts. The third option is a
    one-in-one-out **adapter panel** — no UI, whose whole job is `row-ids →
    table`. §4 makes this *legal* (a headless panel is just a panel), which
@@ -1223,7 +1639,7 @@ Not blocking, but worth settling before the code hardens around a guess:
    accumulates invisible plumbing nobody remembers wiring. Leaning allow, never
    as the builder's first move.
 
-10. **Server language.** A panel server is Node because the host is (§11), which
+10. **Server language.** A panel server is Node because the host is (§12), which
     means the same file could just as well be Python — and for a panel doing real
     computation, often should be. The permission story is what breaks: Node's
     model is in-process and does not transfer, so a Python server would need OS
@@ -1238,3 +1654,36 @@ Not blocking, but worth settling before the code hardens around a guess:
     `unresolved` itself: almost always empty means the interview is longer than it
     needs to be, almost always full means the schema is demanding things nobody
     knows that early. Watch it before touching the wording.
+
+12. **Writing to a source.** §6 makes exploring read-only, which is right for
+    exploring and leaves Layers a *viewer* of everything it reaches. Eventually a
+    panel will want to file the ticket, update the row, post the message — and
+    the machinery is all there (a declared action, a brokered request, §11's
+    rule that effects outside the panel need confirmation). What is missing is
+    the taste: a confirmation per call is safe and unusable at ten rows, a
+    blanket grant is neither. Probably a declared, scoped write grant plus a
+    reviewable log of what it did, but this is guesswork until something real
+    wants it.
+
+13. **Where source knowledge belongs.** A source record is per-project, and yet
+    "how to talk to the Stripe API" — the pagination, the quirks, the schema — is
+    exactly the kind of thing that should be learned once and reused, which is
+    the argument §9 makes for the library. So does `notes.md` promote upstream
+    the way a panel does, leaving credentials and base URLs behind? Leaning yes,
+    and leaning further that this is *more* valuable than template promotion,
+    because a quirk is discovered painfully and a layout is not. Unbuilt, and it
+    needs the library first.
+
+14. **How much a panel should log.** §7 settles that panels log and who reads it;
+    it does not settle the volume, and both failures are real. Log too little and
+    the file answers nothing the code could not — a revision still starts from a
+    guess. Log too much and every render writes a page, the cap evicts the entry
+    that mattered, and the log becomes a bulk channel for project content into an
+    agent's context, which is the injection surface §11 would rather keep narrow.
+    The instinct is *decisions, not data*: log that a delimiter was sniffed as
+    `;` and that 4 columns were found, not the rows. A shape is almost always
+    enough to locate a bug and is far less to quote. Whether the builder can be
+    held to that in prose, or whether the runtime has to cap entry size and count
+    per mount, is the part only real panels will answer — and it is the same
+    calibration problem as item 11, so watch it the same way: a log nobody reads
+    is too quiet, a log the agent summarizes before using is too loud.

@@ -16,6 +16,9 @@ interface ChatProps {
   readonly onPick: () => void
   readonly onCancel: () => void
   readonly onSend: (text: string) => void
+  /** False when the thread is already empty — nothing to end. */
+  readonly canStartNew: boolean
+  readonly onStartNew: () => void
 }
 
 export function Chat({
@@ -26,6 +29,8 @@ export function Chat({
   onPick,
   onCancel,
   onSend,
+  canStartNew,
+  onStartNew,
 }: ChatProps): React.JSX.Element {
   const [draft, setDraft] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
@@ -112,6 +117,21 @@ export function Chat({
           <span className="truncate font-mono text-xs text-muted">{project.displayPath}</span>
           <div className="ml-auto flex shrink-0 items-baseline gap-2">
             {busy && <span className="text-xs text-muted">esc to stop</span>}
+            {/* Only once there is a conversation to end. Sits beside the project
+                because that is what it is scoped to: the thread goes, the panels
+                you built stay. */}
+            {canStartNew && (
+              <button
+                type="button"
+                onClick={onStartNew}
+                title="Archive this conversation and start a new one. Panels are kept."
+                aria-label="New conversation"
+                className="rounded border border-border px-1.5 py-0.5 text-[10px]
+                           text-muted hover:text-ink"
+              >
+                New conversation
+              </button>
+            )}
             {/* Not disabled while a reply streams: staging a file mid-turn is
                 fine, it simply travels with whatever you send next. */}
             <button

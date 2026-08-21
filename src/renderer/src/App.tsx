@@ -38,6 +38,7 @@ const DOCK_TRANSITION_MS = 500
  *  can create them. An explicit command, not a simulated assistant. */
 const PANEL_COMMAND = /^\/panel\b\s*(.*)$/
 const SETTINGS_COMMAND = /^\/settings\b\s*$/
+const NEW_COMMAND = /^\/new\b\s*$/
 
 /**
  * Adding files is the one call here that can genuinely fail — main refuses a
@@ -90,6 +91,18 @@ export function App(): React.JSX.Element {
   // updater, because updaters have to stay pure (see the append below).
   const projectRef = useRef<Project | null>(null)
   projectRef.current = project
+
+  // The turn in flight, for the same reason: read by handlers that must not be
+  // rebuilt on every streamed token.
+  const streamingRef = useRef<{ turnId: string; text: string } | null>(null)
+  streamingRef.current = streaming
+
+  /**
+   * Turns whose replies are no longer wanted — abandoned by clearing the
+   * conversation while one was in flight. Main aborts them, but that is a round
+   * trip away and the reply may already be on its way here.
+   */
+  const abandoned = useRef<Set<string>>(new Set())
 
   // A reply arriving holds attention; otherwise the conversation steps aside.
   const { awake: chatAwake, wake: wakeChat } = useChatAttention(streaming !== null)
@@ -218,6 +231,13 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     return window.layers.agent.onEvent((event: AgentEvent) => {
+      // A stray bubble arriving in the conversation you just started is exactly
+      // what starting it was meant to prevent — and it would be persisted, too.
+      if (abandoned.current.has(event.turnId)) {
+        if (event.type === 'done' || event.type === 'error') abandoned.current.delete(event.turnId)
+        return
+      }
+
       if (event.type === 'started') {
         setStreaming({ turnId: event.turnId, text: '' })
         return
@@ -382,8 +402,8 @@ export function App(): React.JSX.Element {
   // reach the panel's handler by one path (DESIGN §3). Main has already checked
   // the action against the manifest — this only routes it.
   useEffect(() => {
-    return window.layers.panels.onInvoke(({ id, name, args }) => {
-      invokePanelAction(id, name, args)
+    return window.layers.panels.onInvoke(({ id, name, args, call }) => {
+      invokePanelAction(id, name, args, call)
     })
   }, [])
 
@@ -395,12 +415,74 @@ export function App(): React.JSX.Element {
     [placePanel],
   )
 
+  /**
+   * End this conversation and begin another.
+   *
+   * Panels, layouts and per-panel transcripts are deliberately untouched: the
+   * conversation is the session, the panels are the work, and clearing the first
+   * must not throw away the second. What carries across is the digest — the
+   * project context every session is given (DESIGN §6) — so a fresh thread still
+   * knows what the workspace is for.
+   */
+  const handleStartNew = useCallback(() => {
+    const open = projectRef.current
+    if (open === null) return
+    // Main aborts the turn in flight as part of forgetting the session; this is
+    // the near side of that, for whatever is already in the pipe.
+    const inFlight = streamingRef.current
+    if (inFlight !== null) abandoned.current.add(inFlight.turnId)
+    setStreaming(null)
+    setMessages([])
+    setStaged([])
+    setTalkingTo(null)
+    void window.layers.conversation.startNew(open.path)
+    wakeChat()
+  }, [wakeChat])
+
+  /**
+   * Delete everything Layers wrote and keep the project.
+   *
+   * The workspace is reset from what main reports rather than reloaded: there is
+   * nothing left to load, and `setProject` re-points the protocol handler and
+   * re-arms the file watcher at the newly recreated directories.
+   */
+  const handleDeleteData = useCallback(async () => {
+    const open = projectRef.current
+    if (open === null) return
+    const inFlight = streamingRef.current
+    if (inFlight !== null) abandoned.current.add(inFlight.turnId)
+    await window.layers.projects.reset(open.path)
+
+    setStreaming(null)
+    setMessages([])
+    setStaged([])
+    setPanels([])
+    setClosed([])
+    setCatalog([])
+    setTalkingTo(null)
+    setPanelThread([])
+    setManifests({})
+    setBuildSteps({})
+    setStatus({})
+    setRevising({})
+    // Frames are gone with the panels above; bumping versions would only tell
+    // absent iframes to reload. The watcher, though, was watching a directory
+    // that has been replaced.
+    await window.layers.panels.setProject(open.path)
+    setSettingsOpen(false)
+  }, [])
+
   const handleSend = useCallback(
     (text: string) => {
       if (project === null) return
 
       if (SETTINGS_COMMAND.test(text)) {
         setSettingsOpen(true)
+        return
+      }
+
+      if (NEW_COMMAND.test(text)) {
+        handleStartNew()
         return
       }
 
@@ -429,7 +511,7 @@ export function App(): React.JSX.Element {
       // Sending is the other deliberate act that brings the conversation back.
       wakeChat()
     },
-    [project, spawnPanel, staged, wakeChat],
+    [handleStartNew, project, spawnPanel, staged, wakeChat],
   )
 
   /**
@@ -648,6 +730,8 @@ export function App(): React.JSX.Element {
           }}
           onCancel={() => void window.layers.agent.cancel(project.path)}
           onSend={handleSend}
+          canStartNew={messages.length > 0}
+          onStartNew={handleStartNew}
         />
       </Workspace>
       {/* After the workspace so it paints above panel frames, which are iframes
@@ -662,7 +746,15 @@ export function App(): React.JSX.Element {
           </div>
         </div>
       )}
-      {settingsOpen && <Settings project={project} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <Settings
+          project={project}
+          panelCount={catalog.length}
+          messageCount={messages.length}
+          onDeleteData={handleDeleteData}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </>
   )
 }

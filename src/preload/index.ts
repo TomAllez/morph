@@ -43,6 +43,7 @@ const bridge: LayersBridge = {
     browse: () => invoke(PROJECT_CHANNELS.browse),
     recents: () => invoke(PROJECT_CHANNELS.recents),
     lastOpened: () => invoke(PROJECT_CHANNELS.lastOpened),
+    reset: (projectPath) => invoke(PROJECT_CHANNELS.reset, projectPath),
   },
   agent: {
     send: (projectPath, prompt) => invoke(AGENT_CHANNELS.send, projectPath, prompt),
@@ -76,6 +77,11 @@ const bridge: LayersBridge = {
     rollback: (id) => invoke(PANEL_CHANNELS.rollback, id),
     readFile: (path) => invoke(PANEL_CHANNELS.readFile, path),
     readBytes: (path) => invoke(PANEL_CHANNELS.readBytes, path),
+    log: (id, level, text) => invoke(PANEL_CHANNELS.log, id, level, text),
+    openExternal: (url) => invoke(PANEL_CHANNELS.openExternal, url),
+    request: (id, request) => invoke(PANEL_CHANNELS.request, id, request),
+    actionResult: (call, value, error) =>
+      invoke(PANEL_CHANNELS.actionResult, call, value, error),
     getState: (id) => invoke(PANEL_CHANNELS.getState, id),
     setState: (id, patch) => invoke(PANEL_CHANNELS.setState, id, patch),
     onCreated: (handler) => {
@@ -115,6 +121,7 @@ const bridge: LayersBridge = {
     load: (projectPath) => invoke(CONVERSATION_CHANNELS.load, projectPath),
     append: (projectPath, message) =>
       invoke(CONVERSATION_CHANNELS.append, projectPath, message),
+    startNew: (projectPath) => invoke(CONVERSATION_CHANNELS.startNew, projectPath),
   },
 }
 

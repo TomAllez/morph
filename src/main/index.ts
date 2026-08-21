@@ -2,7 +2,7 @@ import { app, BrowserWindow, nativeTheme, shell } from 'electron'
 import { join } from 'node:path'
 import { registerProjectIpc } from './projects'
 import { registerPanelIpc, registerPanelScheme, servePanels } from './panelRuntime'
-import { registerAgentIpc } from './agent'
+import { registerAgentIpc, resetAgentSession } from './agent'
 import { registerFilesIpc } from './files'
 import { loadSettings, registerSettingsIpc } from './settings'
 import { registerWorkspaceIpc } from './workspace'
@@ -38,6 +38,21 @@ function createWindow(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      /**
+       * Lets the shell host real browser surfaces for panels that declare
+       * `permissions.browse` (DESIGN §4).
+       *
+       * This is a capability of the *shell renderer*, which runs our code and
+       * only ours — generated panel code lives in a sandboxed frame on another
+       * origin and never executes here. That is what makes this affordable:
+       * a panel cannot create a webview, it can only ask the shell to place one,
+       * and the shell checks the manifest first.
+       *
+       * The two decisions are coupled. If panels ever moved in-tree, this would
+       * have to come back off — generated code in the context that can spawn
+       * browsers is a different app with a different threat model.
+       */
+      webviewTag: true,
     },
   })
 
@@ -73,7 +88,9 @@ void app.whenReady().then(async () => {
   await loadSettings()
   registerSettingsIpc()
   servePanels()
-  registerWorkspaceIpc()
+  // Clearing a conversation has to forget the session it belonged to; wired here
+  // rather than imported, so `workspace.ts` and `agent.ts` stay acyclic.
+  registerWorkspaceIpc({ forgetSession: resetAgentSession })
   registerFilesIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerAgentIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)
   registerPanelIpc(() => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null)

@@ -50,7 +50,15 @@ export const PROJECT_CHANNELS = {
   browse: 'projects:browse',
   recents: 'projects:recents',
   lastOpened: 'projects:lastOpened',
+  reset: 'projects:reset',
 } as const
+
+/** What a reset removed. Counted before deleting, so it is what actually went. */
+export interface ProjectDataSummary {
+  readonly panels: number
+  readonly messages: number
+  readonly archives: number
+}
 
 export const LAYERS_DIR = '.layers'
 export const PROJECT_FILE = 'project.json'

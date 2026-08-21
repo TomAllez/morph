@@ -1,5 +1,5 @@
 import type { AgentEvent } from './agent'
-import type { StoredMessage } from './conversation'
+import type { RotatedConversation, StoredMessage } from './conversation'
 import type { AttachedFile } from './files'
 
 /** Files brought into the conversation and copied into the project. */
@@ -33,7 +33,10 @@ import type { WorkspaceLayout } from './layout'
 import type {
   PanelCatalogEntry,
   PanelDescriptor,
+  PanelHttpRequest,
+  PanelHttpResponse,
   PanelInvocation,
+  PanelLogLevel,
   PanelManifest,
   PanelProgress,
 } from './panel'
@@ -59,6 +62,31 @@ export interface PanelsBridge {
   readFile(path: string): Promise<{ text: string | null; error: string | null }>
   /** The same, undecoded — for anything that is not text. */
   readBytes(path: string): Promise<{ bytes: Uint8Array | null; error: string | null }>
+  /**
+   * Record a line in a panel's log (DESIGN §7).
+   *
+   * The panel id comes from the frame that sent the message, not from the
+   * message: a panel must not be able to write into another panel's log, which
+   * is the same attribution rule `request` follows.
+   */
+  log(id: string, level: PanelLogLevel, text: string): Promise<void>
+  /**
+   * Open a link from a panel in the OS browser. The frame may neither navigate
+   * nor open a window, so this is its only exit; main vets the URL and rejects
+   * anything that is not http(s).
+   */
+  openExternal(url: string): Promise<void>
+  /**
+   * One HTTP call made by the host for a panel (DESIGN §4, rung 2).
+   *
+   * The frame has no network — a `fetch` from `layers-panel://` is a
+   * cross-origin request nothing on the internet will answer — so the host makes
+   * the call instead, against the allowlist in that panel's manifest. The id
+   * says who is asking; main re-reads the grant and decides.
+   */
+  request(id: string, request: PanelHttpRequest): Promise<PanelHttpResponse>
+  /** Hand a panel's return value back to whoever invoked the action. */
+  actionResult(call: string, value: string | null, error: string | null): Promise<void>
   getState(id: string): Promise<Record<string, unknown>>
   setState(id: string, patch: Record<string, unknown>): Promise<void>
   /** Send a follow-up to the builder that made this panel. */
@@ -80,7 +108,7 @@ export interface PanelsBridge {
   /** Fires as a builder works, so a long build is visibly working. */
   onProgress(handler: (progress: PanelProgress) => void): () => void
 }
-import type { Project, Resolution } from './project'
+import type { Project, ProjectDataSummary, Resolution } from './project'
 
 /** Panel arrangement, persisted to `.layers/layouts/default.json`. */
 export interface LayoutBridge {
@@ -96,6 +124,15 @@ export interface LayoutBridge {
 export interface ConversationBridge {
   load(projectPath: string): Promise<readonly StoredMessage[]>
   append(projectPath: string, message: StoredMessage): Promise<void>
+  /**
+   * End this conversation and begin another: the thread is moved into
+   * `conversation/archive/`, and the agent's session is dropped so the next
+   * message starts genuinely fresh.
+   *
+   * Panels, layouts and per-panel transcripts are untouched — the conversation
+   * is the session, the panels are the work.
+   */
+  startNew(projectPath: string): Promise<RotatedConversation>
 }
 
 /**
@@ -114,6 +151,15 @@ export interface ProjectsBridge {
   recents(): Promise<readonly Project[]>
   /** The project to restore on launch, or null for a cold start. */
   lastOpened(): Promise<Project | null>
+  /**
+   * Delete everything Layers wrote — panels, transcripts, versions, state,
+   * conversation and archives, layouts, digest — and leave a working, empty
+   * project behind.
+   *
+   * Not a folder delete: the user's own files sit at the project root, outside
+   * `.layers/`, and are not this app's to remove.
+   */
+  reset(projectPath: string): Promise<ProjectDataSummary>
 }
 
 /**

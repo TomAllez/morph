@@ -1,4 +1,4 @@
-import { app, ipcMain, protocol, type BrowserWindow } from 'electron'
+import { app, dialog, ipcMain, net, protocol, shell, type BrowserWindow } from 'electron'
 import { createHash } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -9,14 +9,20 @@ import {
   PANEL_SCHEME,
   type PanelCatalogEntry,
   type PanelDescriptor,
+  type PanelPermissions,
 } from '../shared/panel'
 import { DEFAULT_PANEL_ICON } from '../shared/panelIcons'
+import { externalUrl } from './externalLink'
 import { listPanels } from './panelCatalog'
-import { readManifest } from './panelManifest'
+import { createPendingCalls } from './panelActions'
+import { createConsent, type ConsentDecision } from './panelConsent'
+import { grantHost, readManifest } from './panelManifest'
 import { readProjectBytes, readProjectFile } from './panelFiles'
 import { bundlePackage, ensurePackages, installedPackages, ownerOf } from './packages'
+import { brokeredRequest, brokeredUrl, embedSources } from './panelReach'
 import { PanelSourceError, transformPanelSource } from './panelTransform'
-import { acceptVersion, rollbackVersion } from './panelVersions'
+import { appendPanelLog, entry } from './panelLog'
+import { acceptVersion, lastGood, rollbackVersion } from './panelVersions'
 import { workspacePaths } from './workspace'
 
 /**
@@ -78,7 +84,10 @@ const PACKAGE_PREFIX = '_pkg'
  * derived from its manifest every time it loads, so removing a dependency
  * actually removes the ability to import it.
  */
-function panelDocument(dependencies: readonly string[]): { html: string; csp: string } {
+function panelDocument(
+  dependencies: readonly string[],
+  permissions: PanelPermissions,
+): { html: string; csp: string } {
   const imports: Record<string, string> = {
     react: RUNTIME_URL,
     'react/jsx-runtime': RUNTIME_URL,
@@ -115,13 +124,31 @@ function panelDocument(dependencies: readonly string[]): { html: string; csp: st
 <script type="module" src="./boot.js"></script>
 `
 
+  // Derived from the manifest every load, like the import map above: revoking an
+  // embed is an edit to a file, not a restart.
+  const embeds = embedSources(permissions.embed)
+
   const csp = [
     "default-src 'none'",
     `script-src ${PANEL_SCHEME}: ${sha256(importMap)}`,
     "style-src 'unsafe-inline'",
     'img-src data: blob:',
     'font-src data:',
+    // Unchanged, and unchanged on purpose: a panel's network goes through the
+    // host (`net:request`), never out of the frame. See panelReach.ts for why
+    // that is the only version of this that can work at all.
     "connect-src 'none'",
+    /**
+     * The frame is granted `allow-forms` so that an ordinary `<form onSubmit>`
+     * — an address bar, a search box, anything where Enter means something —
+     * stops being blocked and logged on every keypress. This is what keeps that
+     * from becoming a way out: `form-action` does **not** fall back to
+     * `default-src`, so without naming it here a form could POST anywhere and
+     * walk straight around `connect-src 'none'`. Handlers run; submissions go
+     * nowhere.
+     */
+    "form-action 'none'",
+    embeds.length > 0 ? `frame-src ${embeds.join(' ')}` : "frame-src 'none'",
   ].join('; ')
 
   return { html, csp }
@@ -177,7 +204,7 @@ export function servePanels(): void {
             console.log(`[layers:packages ${id}] ${message}`),
           )
         }
-        const { html, csp } = panelDocument(manifest.dependencies)
+        const { html, csp } = panelDocument(manifest.dependencies, manifest.permissions)
         return reply(html, 'text/html', csp)
       }
       if (resource === 'boot.js') return reply(BOOT, 'text/javascript')
@@ -310,6 +337,10 @@ export async function createPanel(
         origin: null,
         actions,
         dependencies: [],
+        // Written empty rather than omitted, so the field a panel would widen is
+        // visible from the first version — the reach is something you read, not
+        // something you have to know to look for (DESIGN §4).
+        permissions: { net: [], embed: [], browse: false },
         layout: { minW: 220, minH: 132, prefW: 418, prefH: 286 },
       },
       null,
@@ -368,10 +399,61 @@ function watchPanels(project: string, notify: (id: string) => void): void {
   }
 }
 
+/**
+ * The consent dialog (DESIGN §4).
+ *
+ * Native rather than drawn in the renderer, for one reason: this is the window
+ * where the user decides what generated code may reach, and it should not be
+ * something any content in the app could be mistaken for. It also blocks the
+ * window, which is correct — the call is waiting on the answer.
+ */
+function askToReach(getWindow: () => BrowserWindow | null) {
+  return async (panelId: string, host: string): Promise<ConsentDecision> => {
+    const window = getWindow()
+    const options = {
+      type: 'question' as const,
+      buttons: ['Allow always', 'Allow for now', "Don't allow"],
+      defaultId: 1,
+      // Escape and the window close button both land here. The safe answer has
+      // to be the one you get by not deciding.
+      cancelId: 2,
+      title: 'Panel wants network access',
+      message: `The "${panelId}" panel wants to reach ${host}`,
+      detail:
+        `This panel did not declare ${host} in its manifest.\n\n` +
+        `Allow always writes it into the panel's manifest.json, where you can read or remove it later. ` +
+        `Allow for now permits it until Layers quits. The panel never sees your cookies either way — ` +
+        `the request is made by Layers, not by the panel.`,
+      noLink: true,
+    }
+    const { response } =
+      window === null
+        ? await dialog.showMessageBox(options)
+        : await dialog.showMessageBox(window, options)
+    return response === 0 ? 'always' : response === 1 ? 'session' : 'deny'
+  }
+}
+
+/**
+ * Shared with `agent.ts`, which starts the calls this settles. One registry, so
+ * an invocation and its reply cannot end up in two different maps.
+ */
+export const panelCalls = createPendingCalls()
+
 export function registerPanelIpc(getWindow: () => BrowserWindow | null): void {
+  const consent = createConsent({
+    ask: askToReach(getWindow),
+    grant: (panelId, host) => grantHost(panelDir(panelId), panelId, 'net', host),
+  })
+
   ipcMain.handle(PANEL_CHANNELS.setProject, (_event, project: unknown) => {
     if (typeof project !== 'string') throw new Error('project must be a string')
     activeProject = project
+    // Session answers belong to the workspace they were given in. Not cleared on
+    // every panel edit, deliberately: re-asking after each save during a build
+    // would train the user to click through the dialog, which is the one habit
+    // a consent prompt must not create.
+    consent.forget()
     watchPanels(project, (id) => {
       getWindow()?.webContents.send(PANEL_CHANNELS.changed, id)
     })
@@ -408,7 +490,25 @@ export function registerPanelIpc(getWindow: () => BrowserWindow | null): void {
 
   ipcMain.handle(PANEL_CHANNELS.accept, async (_event, id: unknown) => {
     if (typeof id !== 'string') throw new Error('id must be a string')
-    await acceptVersion(panelDir(id))
+    const directory = panelDir(id)
+    await acceptVersion(directory)
+    // The mount line carries the version, which is what makes every entry below
+    // it attributable to a particular generation of the code. Stamping each line
+    // instead would cost a readdir per log call and say less: this way a remount
+    // is visible too, and a remount is often the thing that explains the rest.
+    const good = await lastGood(directory)
+    await appendPanelLog(
+      directory,
+      entry('mount', `mounted ${good === null ? '(unversioned)' : good.name.replace(/\.jsx$/, '')}`),
+    )
+  })
+
+  ipcMain.handle(PANEL_CHANNELS.log, async (_event, id: unknown, level: unknown, text: unknown) => {
+    if (typeof id !== 'string' || typeof text !== 'string') {
+      throw new Error('id and text must be strings')
+    }
+    const kind = level === 'error' || level === 'warn' ? level : 'note'
+    await appendPanelLog(panelDir(id), entry(kind, text))
   })
 
   ipcMain.handle(PANEL_CHANNELS.rollback, async (_event, id: unknown) => {
@@ -432,6 +532,71 @@ export function registerPanelIpc(getWindow: () => BrowserWindow | null): void {
     if (activeProject === null) throw new Error('no project open')
     return readProjectBytes(activeProject, path)
   })
+
+  /**
+   * A panel's only way out of its frame (DESIGN §4).
+   *
+   * The frame cannot navigate itself and cannot open a window, so a link inside
+   * a panel arrives here as a request the host grants or refuses. Refusal is an
+   * error rather than a silent no-op: a panel that asked for something it may
+   * not have should say so, which is the failure mode `target="_blank"` had.
+   */
+  ipcMain.handle(PANEL_CHANNELS.openExternal, async (_event, url: unknown) => {
+    const target = externalUrl(url)
+    if (target === null) {
+      throw new Error(`refused to open ${JSON.stringify(url)}: only http and https links open`)
+    }
+    await shell.openExternal(target)
+  })
+
+  /**
+   * One brokered HTTP call, made by the host on a panel's behalf (DESIGN §4).
+   *
+   * The grant is re-read from the panel's own `manifest.json` on every call
+   * rather than trusted from the caller: the renderer says *which panel* is
+   * asking — it has just verified the message came from that frame's window —
+   * and main decides what that panel may reach. A renderer that got the id wrong
+   * can only ever narrow a panel's reach to someone else's, never widen it.
+   *
+   * Logged unconditionally. Outbound network is the one capability where "what
+   * did it just do?" has to be answerable without instrumenting anything, and a
+   * line per call is the cheapest honest version of that.
+   */
+  ipcMain.handle(PANEL_CHANNELS.request, async (_event, id: unknown, request: unknown) => {
+    if (typeof id !== 'string') throw new Error('id must be a string')
+    const { permissions } = await readManifest(panelDir(id), id)
+
+    // An undeclared host is the one refusal a person can answer, so ask before
+    // refusing it. Everything else — a bad scheme, credentials in the URL — is
+    // not a missing grant and is never put to the user (`reason`, panelReach).
+    // Note the grant is widened for *this call only*: a redirect inside
+    // brokeredRequest is still checked against what was actually approved.
+    let allowed = permissions.net
+    const attempt = brokeredUrl(allowed, (request as { url?: unknown } | null)?.url)
+    if (attempt.reason === 'host' && attempt.host !== null) {
+      if (await consent.consider(id, attempt.host)) allowed = [...allowed, attempt.host]
+    }
+
+    const response = await brokeredRequest(allowed, request, net.fetch)
+    const target = typeof request === 'object' && request !== null ? (request as { url?: unknown }).url : undefined
+    console.log(
+      `[layers:net ${id}] ${String(target)} → ${response.error ?? `${String(response.status)}`}`,
+    )
+    return response
+  })
+
+  /** A panel answering a call the agent is waiting on. */
+  ipcMain.handle(
+    PANEL_CHANNELS.actionResult,
+    (_event, call: unknown, value: unknown, error: unknown) => {
+      if (typeof call !== 'string') throw new Error('call must be a string')
+      panelCalls.settle(
+        call,
+        typeof value === 'string' ? value : null,
+        typeof error === 'string' ? error : null,
+      )
+    },
+  )
 
   ipcMain.handle(PANEL_CHANNELS.setState, async (_event, id: unknown, patch: unknown) => {
     if (typeof id !== 'string') throw new Error('id must be a string')

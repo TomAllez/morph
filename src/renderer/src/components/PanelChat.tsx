@@ -14,7 +14,7 @@ interface PanelChatProps {
 }
 
 /** Matches BUILD_TIMEOUT_MS in panelBuilder — worth stating rather than implying. */
-const BUILD_TIMEOUT_S = 240
+const BUILD_TIMEOUT_S = 480
 
 /** Long enough that a real generation step has finished; short enough to warn. */
 const QUIET_S = 30

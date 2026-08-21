@@ -11,4 +11,12 @@ export interface StoredMessage {
 export const CONVERSATION_CHANNELS = {
   load: 'conversation:load',
   append: 'conversation:append',
+  startNew: 'conversation:start-new',
 } as const
+
+/** What moving the old thread aside actually did. */
+export interface RotatedConversation {
+  /** Absolute path the old thread was moved to, or null if there was none. */
+  readonly archived: string | null
+  readonly messages: number
+}

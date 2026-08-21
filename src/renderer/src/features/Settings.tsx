@@ -10,7 +10,15 @@ const THEMES: readonly { value: ThemePreference; label: string }[] = [
 
 interface SettingsProps {
   readonly project: Project | null
+  /** What a reset would remove, for a confirmation that names a real amount. */
+  readonly panelCount: number
+  readonly messageCount: number
+  readonly onDeleteData: () => Promise<void>
   readonly onClose: () => void
+}
+
+function countLabel(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
 /**
@@ -19,8 +27,20 @@ interface SettingsProps {
  * own controls. Settings are also not work: they do not belong on the canvas,
  * in the layout, or in the project.
  */
-export function Settings({ project, onClose }: SettingsProps): React.JSX.Element {
+export function Settings({
+  project,
+  panelCount,
+  messageCount,
+  onDeleteData,
+  onClose,
+}: SettingsProps): React.JSX.Element {
   const [settings, setSettings] = useState<SettingsValue>(DEFAULT_SETTINGS)
+  // Two steps, and the second one says what will go. Reset by unmounting, which
+  // is what closing the dialog does — so an armed confirmation never survives to
+  // meet a later, absent-minded click.
+  const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const bridge = window.layers
 
   useEffect(() => {
@@ -98,7 +118,7 @@ export function Settings({ project, onClose }: SettingsProps): React.JSX.Element
           <p className="mt-2 text-[11px] text-muted">{modifier} to switch project</p>
         </section>
 
-        <section className="px-5 py-4">
+        <section className="border-b border-border px-5 py-4">
           <h3 className="mb-2 text-xs text-muted">About</h3>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 font-mono text-[11px] text-muted">
             <dt>electron</dt>
@@ -109,6 +129,69 @@ export function Settings({ project, onClose }: SettingsProps): React.JSX.Element
             <dd className="text-ink">{bridge.versions.node}</dd>
           </dl>
         </section>
+
+        {/* Last, and the only irreversible control in the app. */}
+        {project !== null && (
+          <section className="px-5 py-4">
+            <h3 className="mb-2 text-xs text-muted">Delete project data</h3>
+            <p className="text-[11px] leading-5 text-muted">
+              Removes every panel and its history, the conversation and its archives, the
+              layout, and the project digest.{' '}
+              <span className="text-ink">
+                Your own files stay where they are — they live beside {' '}
+                <code className="font-mono">.layers/</code>, not inside it.
+              </span>{' '}
+              The project stays open and usable, just empty.
+            </p>
+
+            {failure !== null && <p className="mt-2 text-[11px] text-ink">{failure}</p>}
+
+            {confirming ? (
+              <div className="mt-3 flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => {
+                    setDeleting(true)
+                    setFailure(null)
+                    // Closing on success is the caller's: the workspace it
+                    // clears is also what dismisses this dialog.
+                    onDeleteData()
+                      .catch((error: unknown) => {
+                        setFailure(error instanceof Error ? error.message : String(error))
+                        setConfirming(false)
+                      })
+                      .finally(() => setDeleting(false))
+                  }}
+                  className="rounded-lg border border-border-strong bg-selection px-3 py-1.5
+                             text-xs text-ink disabled:opacity-50"
+                >
+                  {deleting
+                    ? 'Deleting…'
+                    : `Delete ${countLabel(panelCount, 'panel')} and ${countLabel(messageCount, 'message')}`}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirming(false)}
+                  className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted
+                             hover:text-ink disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirming(true)}
+                className="mt-3 rounded-lg border border-border px-3 py-1.5 text-xs text-muted
+                           hover:border-border-strong hover:text-ink"
+              >
+                Delete project data…
+              </button>
+            )}
+          </section>
+        )}
       </div>
     </div>
   )
