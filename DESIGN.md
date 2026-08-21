@@ -111,6 +111,9 @@ gating, layout, reload, MCP exposure — is the host's job, not the panel's.
   "contract": 1,
   "entry": "panel.js",
 
+  // One narrow slice of this is implemented: a single `document` input of type
+  // `file`, with `accepts` naming the extensions the panel can open. That is
+  // what routes a double-click in the document rail (§14).
   "inputs":  [{ "name": "rows", "type": "table", "required": true }],
 
   // One declaration, two projections: an agent-readable resource and a bindable
@@ -967,7 +970,8 @@ myproject/
     project.json              # schema version, settings, capability grants
     .gitignore                # what is shared vs local (see below)
     digest.md                 # project context injected into panel sessions
-    wiring.json               # the binding graph: output → input (§14)
+    wiring.json               # the binding graph: output → input, and the
+                              # document routing you chose by hand (§14)
     sources/                  # what the explorer found out there (§6)
       stripe-charges/
         source.json           # kind, base URL, auth reference, probedAt
@@ -1418,6 +1422,93 @@ same inversion panels themselves are.
 
 Lands in **M4** (§16), with the agent-mediated path carrying M3.
 
+### Documents, and the panel that opens one
+
+The root holds what the work is about (§9), and for a long time nothing in the
+shell said so. There was a dock for the panels — *what Layers made* — and no
+counterpart for the documents. A file you dropped existed afterwards only in the
+sentence you typed about it.
+
+So: a **document rail**, and a double-click that opens a document in the panel
+with the capabilities for its format.
+
+**The rail is shell chrome, not a panel.** Its job is to open panels, and opening
+a panel is a verb this design withholds even from the agent — §11's containment
+refuses it, because the remedy for a closed panel is a person reaching for the
+dock. A generated panel cannot hold a capability the agent is denied. (§6's "the
+explorer should be a panel" is about the *sources* explorer — remote endpoints,
+`.layers/sources/`, M5. A document tree is not that object and does not discharge
+its load test.)
+
+**It overlays; it does not reserve space.** A rail that occupied layout would
+push `reflow` across placements you chose, and §8 says your arrangement is not the
+engine's to rearrange. The dock earns its place on the canvas by floating over
+it, and the rail is held to the same rule.
+
+**A document routes through `inputs`, not through a field of its own.** §3 already
+names this edge. Inventing `opens` alongside it would be `outputs` and
+`mcp.resources` all over again — one idea twice — and it would land in
+`manifest.json`, which commits, so the renaming would cost a migration in
+someone else's repo. What is implemented is one narrow slice of the declared
+thing:
+
+```jsonc
+"inputs": [{ "name": "document", "type": "file", "accepts": ["*.csv", "*.tsv"] }]
+```
+
+One name, one type, bare extension globs. That makes this the first instance of
+§17 #2 rather than a detour around it: when the rest of `inputs` lands, a
+document is one input among many and nothing has to be unpicked.
+
+**Defaults are scanned; only overrides are stored.** A row per document ever
+opened is an index, and §8's dock is crawled rather than accumulated precisely
+because an index drifts — it dangles on a rename, and a colleague's clone
+inherits routing for files that were never committed. So the format default is
+derived from the manifests on demand, and `wiring.json` records only what someone
+*chose*:
+
+```jsonc
+{ "documents": { "revenue-2024.csv": "revenue-grid" } }
+```
+
+Written by "Open with…", never by a double-click. A builder's `*.csv` is a claim
+about what its panel can do; it is not a person's decision about where their
+documents go, and one must not silently become the other.
+
+**A panel checks the document and refuses rather than renders.** This is the rule
+that makes one panel over many documents safe, and it is the one thing here that
+cannot be dropped. §6's whole argument is that the brief says what you want and
+the file says what is true, which is why the builder reads a real specimen and
+hardcodes what it found — the delimiter, the preamble rows, the date order. A
+panel rewritten to handle *any* CSV knows none of that, and fails by rendering
+wrong numbers rather than by not rendering. So the builder keeps reading the
+specimen, and additionally verifies the document it is handed against the shape
+it was built for. A mismatch renders a refusal that names what differed, which is
+§6's staleness rule for sources applied to documents — never a silently wrong
+chart. A refusal is also the natural way into "fork this for the new file".
+
+Resolution, on double-click:
+
+1. An explicit override names a panel that still exists → open it, set the input.
+2. A manifest accepts the extension → open it, set the input, write nothing. Two
+   claimants: most-recently-used wins, and the rest are under "Open with…".
+3. Nothing matches → the composer is *prefilled and left unsent*.
+
+**That third case is a gate, not a nicety.** It ends at a builder that reads the
+file and writes code, so a double-click must not be enough to start one — the
+same argument §9 makes for staging a dropped file rather than sending it, with
+more at stake. Related, and true before this feature existed: the brief escorts
+`log.jsonl` as untrusted and says nothing about the project files a builder reads
+directly. A double-click is a much shorter path to that reader than typing a
+sentence was, so the escort now covers both.
+
+**What this deliberately does not do.** Two documents routed to one panel share
+one frame, so the second re-targets the first and there is no side-by-side. That
+is the default-app model, and the honest end state is a per-document *fork* —
+the machinery already exists (`origin`, §17 #7). Which document a panel is
+currently showing lives in `state.json`, machine-local: the file you were reading
+is not a team fact and does not belong in a committed layout.
+
 ## 15. Bundling: freezing a workspace into an app
 
 The workspace is generative right up until you are happy with it. Then the value
@@ -1588,9 +1679,15 @@ Not blocking, but worth settling before the code hardens around a guess:
    earlier worry — that a compile step in the reload path would slow the agent's
    feedback loop — does not survive measurement: a single-file esbuild transform
    is ~1–5ms against an agent round-trip of seconds. See §3.
-2. **Data flow.** Snapshot-at-spawn is simple but goes stale; reactive
-   declared-dependency is right but more machinery. Leaning reactive via
-   `onInput`, with `request` for pull.
+2. **Data flow.** *Partially settled: reactive, and one slice of it is built.*
+   Snapshot-at-spawn is simple but goes stale; reactive declared-dependency is
+   right but more machinery. The document input (§14) is the first instance and
+   went the reactive way — the host pushes an `input` message, the panel reads it
+   through `useInput` and re-reads the file. What that decided cheaply is the
+   *shape*; what remains open is the rest of the surface — `request` for pull,
+   and whether a panel is told an input changed or handed the new value, which
+   only matters once an input is large enough that the difference costs
+   something.
 3. ~~**Persistent panel-to-panel wiring.**~~ **Settled: a declared binding
    graph, in its own `wiring.json` — not in the layout.** The layout was the
    earlier guess and does not survive scrutiny: layouts are per-arrangement and
