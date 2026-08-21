@@ -1,0 +1,5 @@
+{
+  "title": "CSV table",
+  "description": "Sortable, filterable table over a delimited text file in the project.",
+  "keywords": ["csv", "table", "grid", "tsv", "data", "rows", "spreadsheet"]
+}

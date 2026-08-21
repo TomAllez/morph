@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Provisional shell CSP. `connect-src` allows the Vite HMR socket in dev, and
+      `unsafe-inline` styles are required by Tailwind's dev injection. This gets
+      replaced by per-surface CSP response headers once panels land (DESIGN §4).
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self';
+               script-src 'self';
+               style-src 'self' 'unsafe-inline';
+               img-src 'self' data: blob:;
+               font-src 'self' data:;
+               connect-src 'self' ws://localhost:* http://localhost:*;
+               object-src 'none';
+               frame-src layers-panel:;
+               base-uri 'none'"
+    />
+    <title>Layers</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

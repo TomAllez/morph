@@ -1,0 +1,176 @@
+@import 'tailwindcss';
+
+/*
+ * Theme tokens.
+ *
+ * Every colour is declared exactly once, with `light-dark()` carrying both
+ * values. Switching themes is therefore only a change of `color-scheme` — there
+ * is no second palette to keep in sync, and no `dark:` variant at any call site.
+ *
+ * This reaches past the shell: the panel stdlib (DESIGN §5) hands these same
+ * tokens to generated panels, so a panel is theme-correct without knowing that
+ * themes exist. Add tokens deliberately — this is a contract, not a stylesheet.
+ */
+:root {
+  color-scheme: light dark;
+
+  --canvas: light-dark(oklch(0.985 0.002 285), oklch(0.165 0.006 285));
+  --dot: light-dark(oklch(0.885 0.004 285), oklch(0.275 0.008 285));
+  --raised: light-dark(oklch(1 0 0), oklch(0.213 0.007 285));
+  --border: light-dark(oklch(0.905 0.004 285), oklch(0.295 0.008 285));
+  /* Focus and hover. Deliberately neutral — accent is reserved for agent activity. */
+  --border-strong: light-dark(oklch(0.78 0.006 285), oklch(0.44 0.01 285));
+  --ink: light-dark(oklch(0.22 0.006 285), oklch(0.93 0.004 285));
+  --muted: light-dark(oklch(0.47 0.008 285), oklch(0.62 0.008 285));
+  --accent: light-dark(oklch(0.55 0.14 195), oklch(0.72 0.15 195));
+  --selection: light-dark(oklch(0.945 0.004 285), oklch(0.262 0.008 285));
+  --danger: light-dark(oklch(0.52 0.17 25), oklch(0.72 0.15 25));
+  --shadow: light-dark(oklch(0.5 0.02 285 / 0.12), oklch(0 0 0 / 0.45));
+}
+
+/* An explicit preference pins the scheme; no attribute means follow the OS. */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-dot: var(--dot);
+  --color-raised: var(--raised);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-selection: var(--selection);
+  --color-danger: var(--danger);
+}
+
+/* The workspace surface. `--dot-gap` is overridable per surface. */
+@utility dot-grid {
+  background-image: radial-gradient(circle at center, var(--dot) 1px, transparent 1.5px);
+  background-size: var(--dot-gap, 22px) var(--dot-gap, 22px);
+}
+
+/* Softens the grid toward the edges so the workspace reads as unbounded. */
+@utility dot-fade {
+  mask-image: radial-gradient(ellipse 85% 70% at 50% 45%, black 40%, transparent 100%);
+}
+
+/*
+ * The conversation fades *upward* from the composer rather than uniformly, so a
+ * hint of it stays beside the chat when attention is elsewhere.
+ *
+ * `--conversation-veil` is registered with @property so it can be transitioned:
+ * a bare custom property is not animatable, and swapping two `mask-image`
+ * values would snap instead of fading.
+ */
+@property --conversation-veil {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 300%;
+}
+
+.conversation {
+  --conversation-veil: 300%;
+  mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    #000 calc(var(--conversation-veil) * 0.2),
+    transparent var(--conversation-veil)
+  );
+  /* No scrollbar, ever — it still scrolls, it just never draws a bar. */
+  scrollbar-width: none;
+  transition:
+    --conversation-veil 400ms ease-in,
+    opacity 400ms ease-in,
+    filter 400ms ease-in;
+}
+
+.conversation[data-dimmed='true'] {
+  /* A tight band just above the composer: enough to show a conversation is
+     there, not enough to claim the middle of the screen. */
+  --conversation-veil: 22%;
+  opacity: 0.45;
+  filter: blur(2px);
+}
+
+.conversation::-webkit-scrollbar {
+  display: none;
+}
+
+/*
+ * The ground the conversation reads against.
+ *
+ * A conversation over a workspace has no surface of its own — it competes with
+ * whatever the panels behind it happen to show. Blurring the canvas gives it
+ * one, and gives the two things a front and a back.
+ *
+ * It follows the veil rather than covering the screen evenly: densest at the
+ * composer, thinning upward, so panels far from what you are saying stay
+ * readable. `--scrim-blur` and `--scrim-reach` are registered for the same
+ * reason `--conversation-veil` is — a bare custom property cannot transition.
+ */
+@property --scrim-blur {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --scrim-reach {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+.conversation-scrim {
+  --scrim-blur: 18px;
+  --scrim-reach: 115%;
+  backdrop-filter: blur(var(--scrim-blur));
+  /* A wash of canvas over the blur; blur alone separates the two planes but
+     does not quiet the contrast of what is behind. */
+  background-color: color-mix(in oklab, var(--canvas) 40%, transparent);
+  mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    #000 calc(var(--scrim-reach) * 0.45),
+    transparent var(--scrim-reach)
+  );
+  transition:
+    --scrim-blur 400ms ease-in,
+    --scrim-reach 400ms ease-in,
+    background-color 400ms ease-in;
+}
+
+.conversation-scrim[data-dimmed='true'] {
+  /* Receded: the canvas is yours again, and nothing stands in front of it. */
+  --scrim-blur: 0px;
+  --scrim-reach: 30%;
+  background-color: transparent;
+}
+
+/* Coming back is immediate; only leaving is gradual. */
+.conversation-scrim[data-dimmed='false'] {
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+/* Coming back is immediate; only leaving is gradual. */
+.conversation[data-dimmed='false'] {
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}

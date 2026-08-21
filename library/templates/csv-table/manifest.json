@@ -1,0 +1,7 @@
+{
+  "dependencies": [],
+  "actions": [
+    { "name": "clear_filter", "title": "Clear filter" },
+    { "name": "sort_by", "title": "Sort", "control": { "as": "select", "arg": "column", "options": [] } }
+  ]
+}
