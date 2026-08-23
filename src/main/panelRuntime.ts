@@ -15,6 +15,7 @@ import { DEFAULT_PANEL_ICON } from '../shared/panelIcons'
 import { externalUrl } from './externalLink'
 import { listPanels } from './panelCatalog'
 import { createPendingCalls } from './panelActions'
+import { appendEvent, noteForeignEdit, recordAuthored } from './panelEdits'
 import { createConsent, type ConsentDecision } from './panelConsent'
 import { grantHost, readManifest } from './panelManifest'
 import { readProjectBytes, readProjectFile } from './panelFiles'
@@ -455,7 +456,14 @@ export function registerPanelIpc(getWindow: () => BrowserWindow | null): void {
     // a consent prompt must not create.
     consent.forget()
     watchPanels(project, (id) => {
-      getWindow()?.webContents.send(PANEL_CHANNELS.changed, id)
+      // Noticed before the renderer is told, so the reload this triggers already
+      // carries the line: otherwise a hand edit made while the panel's Edit view
+      // is open shows up one change late, which reads as the app missing it.
+      // The check is a read and a hash — the builder's own writes fingerprint
+      // themselves first, so they cost that and report nothing.
+      void noteForeignEdit(panelDirectory(project, id)).finally(() => {
+        getWindow()?.webContents.send(PANEL_CHANNELS.changed, id)
+      })
     })
   })
 
@@ -513,7 +521,28 @@ export function registerPanelIpc(getWindow: () => BrowserWindow | null): void {
 
   ipcMain.handle(PANEL_CHANNELS.rollback, async (_event, id: unknown) => {
     if (typeof id !== 'string') throw new Error('id must be a string')
-    return rollbackVersion(panelDir(id))
+    const directory = panelDir(id)
+
+    /**
+     * An authored act, and one with the same failure mode as a hand edit
+     * (DESIGN §21): the source becomes a *past* generation, and a builder
+     * resuming without being told would revise the version it remembers and
+     * re-diverge from it.
+     *
+     * Fingerprinted *before* the restore, not after. The rollback writes the
+     * file, which wakes the watcher, which asks whether the file changed under
+     * the builder — and between a restore and a fingerprint written after it,
+     * the honest answer is yes. That would record the act twice, once as
+     * "changed outside the builder" and once as itself, which is precisely the
+     * drift §21 is trying to remove. Restoring `lastGood` is what a rollback
+     * *is*, so what it will write is known in advance.
+     */
+    const good = await lastGood(directory)
+    if (good !== null) await recordAuthored(directory, good.source)
+
+    const rolled = await rollbackVersion(directory)
+    if (rolled) await appendEvent(directory, 'Rolled back to the last accepted version.')
+    return rolled
   })
 
   ipcMain.handle(PANEL_CHANNELS.getState, async (_event, id: unknown) => {

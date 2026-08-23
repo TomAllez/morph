@@ -131,6 +131,7 @@ A directory, whose `panel.jsx` default-exports a **React component**:
   server.js          # optional backend half, separately granted (§5)
   transcript.jsonl   # this panel's builder conversation (§8)
   steps.jsonl        # what the builder did on the way — one build, machine-local (§8)
+  authored.json      # a fingerprint of what the builder last wrote (§21)
   log.jsonl          # what it did while running — capped, machine-local (§8)
   state.json         # panel-local persisted state (machine-local)
   versions/          # accepted generations, capped, machine-local (§16)
@@ -1408,6 +1409,7 @@ myproject/
         panel.jsx             # the authored source
         transcript.jsonl      # this panel's build conversation — machine-local
         steps.jsonl           # what the builder did, one build's worth — machine-local
+        authored.json         # fingerprint of the builder's last write — machine-local (§21)
         log.jsonl             # what it did while running — capped, machine-local
         state.json            # panel-local persisted state — machine-local
         session.json          # where the builder resumes from — machine-local (§11)
@@ -1460,7 +1462,7 @@ commits; data does not:
 | Committed — what was *learned* | Machine-local — what was *captured or decided here* |
 |---|---|
 | `panels/*/manifest.json` — the contract, and what it asks for | `grants.json` — what you approved, keyed by panel and version |
-| `panels/*/panel.jsx` — the tool itself | `panels/*/state.json`, `log.jsonl`, `steps.jsonl`, `versions/`, `transcript.jsonl`, `session.json` |
+| `panels/*/panel.jsx` — the tool itself | `panels/*/state.json`, `log.jsonl`, `steps.jsonl`, `versions/`, `transcript.jsonl`, `session.json`, `authored.json` |
 | `wiring.json` — the graph you wired | `layouts/*.json` is committed; which panel you last used for a format is not |
 | `sources/*/source.json`, `schema.json`, `evidence.md`, `notes.md` | `sources/*/sample.json` — a captured response is someone's live data |
 | `memory.md` — what was stated about the work, one page | `conversation/` — the session you had, and the summary derived from it |
@@ -2822,7 +2824,19 @@ So the panel transcript records authored acts, not only sentences:
 And the builder is *told*, at the top of a resumed session: what changed since
 its last turn, by whom, and to read the file before assuming anything about it.
 Resuming with an authoritative-feeling memory of a file that has since changed is
-worse than resuming with none.
+worse than resuming with none. "Since its last turn" needs no bookkeeping — the
+builder's own last reply is in the transcript, so the acts to report are the ones
+recorded after it.
+
+**Detected by comparison, not by observation.** The obvious implementation hooks
+the file watcher, and it is wrong in the case that matters most: the app is
+usually *closed* when someone opens a panel in their editor. So the builder
+fingerprints what it writes, and "did this change under me" is a question asked
+of the file on disk at the moment it has consequences. That catches an edit made
+last week with the app shut, and it cannot mistake the builder's own write for
+someone else's. The watcher still asks the question when it fires, which is what
+makes a live edit appear in the panel's own history as it happens — but nothing
+depends on it having been running.
 
 **Record authorship, not activity.** Clicking a sort control, typing in a filter,
 scrolling a table — these change what the panel is *showing*, not what it *is*,
@@ -2949,4 +2963,4 @@ machinery in the present tense, and then other sections relied on them.
 | `memory.md`, and the `digest.md` fold into it | Design only — §20. `digest.md` exists and is read by builders; nothing writes to it |
 | Agent layout moves, ownership on touch | Design only — §9. The layout engine places and persists; no tool reaches it |
 | `propose_panel` and the offer card | Design only — §21 |
-| Authored acts in the transcript, and telling a resumed builder what changed | **Design only — and the hand-edit case is a live defect**, not a missing feature (§21) |
+| Authored acts in the transcript, and telling a resumed builder what changed | Built for the two that corrupt work — a source edit from outside, and a rollback. Grants approved and documents routed in are design only (§21) |

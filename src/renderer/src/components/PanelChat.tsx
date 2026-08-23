@@ -101,7 +101,23 @@ export function PanelChat({
             </p>
           )}
           {thread.map((message) =>
-            message.role === 'user' ? (
+            /**
+             * Neither party speaking: something that was done to the panel
+             * (DESIGN §21). Drawn as a rule with the line on it rather than as
+             * a bubble, because a bubble is a thing someone said, and reading
+             * "panel.jsx changed outside the builder" as the builder's own
+             * remark is worse than not showing it.
+             */
+            message.role === 'event' ? (
+              <p
+                key={message.id}
+                className="my-0.5 flex items-center gap-2 self-stretch text-[10px] text-muted
+                           before:h-px before:flex-1 before:bg-border before:content-['']
+                           after:h-px after:flex-1 after:bg-border after:content-['']"
+              >
+                {message.text}
+              </p>
+            ) : message.role === 'user' ? (
               <p
                 key={message.id}
                 className="max-w-[90%] self-end rounded-lg bg-selection px-2 py-1 text-[11px]

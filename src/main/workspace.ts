@@ -73,6 +73,7 @@ conversation/
 panels/*/state.json
 panels/*/log.jsonl
 panels/*/steps.jsonl
+panels/*/authored.json
 panels/*/transcript.jsonl
 panels/*/session.json
 `

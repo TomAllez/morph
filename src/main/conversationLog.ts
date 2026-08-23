@@ -7,7 +7,7 @@ import { isProviderName } from '../shared/provider.ts'
  */
 
 function isRole(value: unknown): value is MessageRole {
-  return value === 'user' || value === 'assistant'
+  return value === 'user' || value === 'assistant' || value === 'event'
 }
 
 export function asMessage(value: unknown): StoredMessage | null {

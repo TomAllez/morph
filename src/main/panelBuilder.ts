@@ -11,6 +11,7 @@ import { fetchTemplate, libraryConfigured, searchTemplates, type TemplateOrigin 
 import { asExtension, writeDeclaration } from './panelManifest'
 import { ensurePackages } from './packages'
 import { checkPanelSource } from './panelTransform'
+import { noteForeignEdit, recordAuthored, sinceYourLastTurn } from './panelEdits'
 import {
   MAX_STEPS,
   appendStep,
@@ -690,6 +691,9 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
           log(request.panelId, `${elapsed()} rejected: ${check.error.split('\n')[0] ?? ''}`)
           return { text: `Rejected, not written:\n${check.error}`, isError: true }
         }
+        // Fingerprinted first: §21's detection compares the file against what
+        // the builder last wrote, and the watcher can fire between these two.
+        await recordAuthored(request.panelDir, source)
         await writeFile(join(request.panelDir, 'panel.jsx'), source, 'utf8')
         // After the source, deliberately: a manifest declaring actions the code
         // does not yet implement would render controls that do nothing.
@@ -731,6 +735,11 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
 
   const resumed = request.revision === undefined ? null : await readThread(request.panelDir)
 
+  // Before the notice is composed, so an edit nobody has noticed yet — one made
+  // with the app closed, most likely — is in the transcript by the time the
+  // builder is told what it missed.
+  if (request.revision !== undefined) await noteForeignEdit(request.panelDir)
+
   // Orientation up front, so the first turn is not spent working out where it is.
   const firstBuild = [
     `Build a panel titled "${request.title}".`,
@@ -751,9 +760,13 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
     .trim()
 
   // A resumed session already knows all of the above; repeating it would just
-  // crowd the context it needs for the actual change.
-  const prompt =
-    request.revision !== undefined && resumed !== null ? request.revision : firstBuild
+  // crowd the context it needs for the actual change. What it does *not* know
+  // is what happened to the file while it was not looking (DESIGN §21).
+  const resuming = request.revision !== undefined && resumed !== null
+  const since = resuming ? await sinceYourLastTurn(request.panelDir) : ''
+  const prompt = resuming
+    ? [since, request.revision].filter((part) => part !== '' && part !== undefined).join('\n\n')
+    : firstBuild
 
   // Bounded, because the panel is already on screen: without this a stalled
   // build leaves it saying "Building…" forever with nothing to explain why.
@@ -863,7 +876,9 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
 
   if (failure !== null && !written) {
     try {
-      await writeFile(join(request.panelDir, 'panel.jsx'), failureSource(failure), 'utf8')
+      const placeholder = failureSource(failure)
+      await recordAuthored(request.panelDir, placeholder)
+      await writeFile(join(request.panelDir, 'panel.jsx'), placeholder, 'utf8')
       request.onWritten()
     } catch {
       /* If even this cannot be written, the placeholder is all that remains. */

@@ -1,6 +1,13 @@
 import type { ProviderName } from './provider'
 
-export type MessageRole = 'user' | 'assistant'
+/**
+ * Who a line is from. `event` is neither party speaking: it is something that
+ * was *done* to the panel — a hand edit, a rollback — recorded so the account
+ * of a co-authored file is one account rather than your half of it (DESIGN
+ * §21). Kept to acts that change what the panel *is*; what it is currently
+ * showing belongs to `log.jsonl`.
+ */
+export type MessageRole = 'user' | 'assistant' | 'event'
 
 export interface StoredMessage {
   readonly id: string
