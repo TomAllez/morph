@@ -43,6 +43,16 @@ the median attempt does not work. Isolation, probation, snapshots, logs and smok
 tests are not defensive polish around a working system — they are the shape the
 system has because broken code is the normal case.
 
+**The work is co-authored, and the record says by whom** (I11). An app whose
+interface is generated on demand is only half an idea while the agent waits to
+be told what to make: the other half is that it notices a view would help and
+offers one, places what it makes where it belongs, remembers what you told it
+last week, and sees the edits you made to its work as clearly as you see the
+edits it made to yours. All of which is dangerous in exactly one way — software
+that acts on its own is software you cannot argue with — so every unasked act is
+visible, attributed, and undone by one gesture. §20 is what is remembered, §21 is
+what may be done, and §9 is the one that had to give up ground for it.
+
 ## 2. The layers
 
 The name earns itself — these are genuinely stacked, each depending only on the
@@ -68,7 +78,7 @@ wrote — which is the property every later section leans on.
 
 ## 3. Invariants
 
-Ten rules the rest of this document cites rather than re-argues. They are listed
+Eleven rules the rest of this document cites rather than re-argues. They are listed
 here because most of them were discovered three or four times independently, in
 sections that had no idea they were solving the same problem — and because a
 rule stated once is a rule a later section can be caught *violating*.
@@ -82,9 +92,10 @@ rule stated once is a rule a later section can be caught *violating*.
 | **I5** | **A panel never names a path, a host, or a panel.** It receives values the host chose to hand it. | Naming is how a contained thing escapes containment. An `inputs` entry the host fills cannot be pointed somewhere else. |
 | **I6** | **Trust is derived, never declared.** The host stamps provenance at the transport it already brokers; nothing a panel or builder writes can lower a label. | A declared label is exactly the field whose omission benefits an attacker. I3's reasoning, applied to taint. |
 | **I7** | **A refusal is a message with a reason.** Every denial reaches the thing that asked, in words, and says which rule denied it. | Silence is indistinguishable from success, and a builder cannot correct what it cannot see. |
-| **I8** | **Derive what you can; store only what a person chose.** A scan cannot drift from what is on disk; an index eventually does. | The dock, document defaults, and the panel catalogue are all crawled. What *is* stored — a route, a grant, a binding — is a human decision, and therefore needs I9. One deliberate exception: `digest.md` states conventions, which have nothing on disk to crawl (§8). |
+| **I8** | **Derive what you can; store only what a person chose.** A scan cannot drift from what is on disk; an index eventually does. | The dock, document defaults, and the panel catalogue are all crawled. What *is* stored — a route, a grant, a binding — is a human decision, and therefore needs I9. One deliberate exception: `memory.md` states what was told rather than observed, which has nothing on disk to crawl (§20). |
 | **I9** | **Every stored reference has an owner and a repair.** Anything naming a panel, a file, or a port is fixed up by the operation that renames or deletes it, and shows as broken if it cannot be. | I8 leaves behind exactly the references that cannot be re-derived. §16 owns them. |
 | **I10** | **Generated code is presumed wrong.** Isolation, probation, snapshots, logs and smoke tests exist because broken code is the *normal* case during a build. | Not a threat model. A build's median attempt does not work, and everything downstream of generation is shaped by that. |
+| **I11** | **The agent may act; the record says it did, and one gesture puts it back.** Anything done without being asked — a panel placed, a memory written, a proposal made — is visible in the conversation, attributed, and reversible. | This is what makes initiative grantable at all. An unannounced act is indistinguishable from a bug, and an irreversible one is a decision the agent took on your behalf. §20 and §21 are this rule applied twice. |
 
 Two consequences worth stating once, because several sections would otherwise
 each argue them:
@@ -119,6 +130,7 @@ A directory, whose `panel.jsx` default-exports a **React component**:
                      # the transform's output is served, never written to disk
   server.js          # optional backend half, separately granted (§5)
   transcript.jsonl   # this panel's builder conversation (§8)
+  steps.jsonl        # what the builder did on the way — one build, machine-local (§8)
   log.jsonl          # what it did while running — capped, machine-local (§8)
   state.json         # panel-local persisted state (machine-local)
   versions/          # accepted generations, capped, machine-local (§16)
@@ -943,19 +955,21 @@ unambiguously who is listening. Unfocused, you're talking to the project.
 **Two known costs, and their mitigations:**
 
 - *Context fragmentation.* A panel builder that knows only its own panel will
-  make choices that contradict the project. Mitigation: `digest.md` — the domain,
-  the data shapes, the conventions — injected into every panel session. Note this
-  is the one place the design deliberately keeps a maintained summary rather than
-  deriving it (I8), and the exception needs justifying: a digest is a *stated
-  convention*, not an observation, so there is nothing on disk to crawl for it. It
-  is written by the conversation agent when asked and by nobody else, precisely so
-  that a stale digest is a thing someone decided rather than something that
-  rotted. It is the highest-leverage file in the project — wrong here is wrong in
-  every future build — so it is small, committed, and readable at a glance.
+  make choices that contradict the project. Mitigation: `memory.md` — the domain,
+  the data shapes, the conventions, and what you have already told the agent —
+  injected into every panel session. Note this is the one place the design
+  deliberately keeps a maintained page rather than deriving it (I8), and the
+  exception needs justifying: memory is *stated*, not observed, so there is
+  nothing on disk to crawl for it. It is the highest-leverage file in the project
+  — wrong here is wrong in every future build — so it is small, committed, capped,
+  and readable at a glance. §20 has the rules that keep it that way, including the
+  one that matters most: it is written from what a person said, never from what a
+  tool returned.
 - *Transcript growth.* A long-lived panel's transcript outgrows any context
   window, so it compacts — at a stated token threshold, by the panel's own
-  builder, appending the summary rather than rewriting the file. One rule
-  constrains it: **rejections survive verbatim.** The entire argument for a
+  builder, appending the summary rather than rewriting the file. The project
+  conversation does the same thing for the same reason, and §20 generalises this
+  rule to it. One rule constrains it: **rejections survive verbatim.** The entire argument for a
   per-panel transcript is that the builder knows "what was already tried, what you
   rejected, and why" — and compaction is exactly the operation that would
   summarize away the rejections, leaving a transcript that reads as agreement.
@@ -1054,7 +1068,7 @@ plausible that breaks on your third row.
 
 Adaptation is a far smaller and more reliable job than authoring: the contract
 is already declared, the structure already works, and the builder is editing
-toward a project it has context for (the digest, above) rather than inventing.
+toward a project it has context for (`memory.md`, above) rather than inventing.
 
 **Searching is just reading the catalog, at first.** A hundred templates as
 name + description + declared inputs is a few kilobytes — small enough to hand
@@ -1213,43 +1227,98 @@ maintaining two views of it would mean one of them going stale.
 
 An interface that writes itself has one failure mode worse than being ugly, which
 is being *unpredictable*. So the layout engine is deliberately the least clever
-component in the system, and the budget is the concrete version of that:
+component in the system, and the budget is the concrete version of that.
 
-**The engine places a panel once, when it first appears, and never moves it
-again.** That is the whole budget, and it is a quantity rather than a
-disposition: the number of unrequested changes to an existing arrangement is
-zero. There is no relevance score. An earlier draft of this section had the engine
-consume "declared size and slot hints plus current relevance," which is an
-unspecified function that reorders your canvas — and no rule below survives it. A
-generated interface earns trust by being boring in the places a person has already
-made a decision.
+**The budget is the number of changes made to an arrangement you decided on, and
+it is zero.** That is the invariant to hold, and it is worth stating in that form
+because the earlier version of this section stated it as "the engine places a
+panel once and never moves it again" — which is a stronger claim, and the wrong
+one. It bans an agent from putting a chart next to the table it charts, which is
+not a violation of your arrangement; it is the arrangement nobody had made yet.
 
-Five rules follow, and each is a consequence of the budget rather than a separate
-preference:
+What the earlier draft was right to kill was the mechanism, not the ambition. It
+had the engine consuming "declared size and slot hints plus current relevance",
+which is an unspecified function that reorders your canvas, and no rule below
+survives it. A relevance score is not a smaller version of an agent moving a
+panel and saying so. It is a different thing: continuous, unattributable, and
+impossible to argue with.
+
+So the budget is *spendable*, and only by a named actor making a named move:
+
+- **The engine still never moves anything.** It places a new panel in the first
+  free space in reading order and stops. There is no score.
+- **The agent may move panels, under §21's rule.** Each move is a tool call with
+  a place in a closed vocabulary, announced in the conversation, and reversible
+  in one gesture (I11).
+- **You outrank both, permanently.**
+
+### What the agent may move, and what it may not
+
+The line is ownership, and it is established by touch rather than by a setting:
+
+> **A panel is the agent's to arrange until you touch it.** Move, resize or pin a
+> panel and it is yours from then on — the agent may open it, close it, and talk
+> about it, but never place it again.
+
+No mode, no toggle, no "let the assistant manage layout" checkbox. The gesture
+that expresses the preference is the gesture you were already making, and it is
+recorded per panel rather than globally, so a canvas can be half-arranged without
+the two halves fighting. This is the existing "user overrides are permanent" rule
+doing more work than before: it used to protect an arrangement from an engine
+that was never going to touch it anyway.
+
+The vocabulary is closed, and relative rather than numeric:
+
+| Place | Means |
+|---|---|
+| `beside(id)` / `below(id)` | Next to a named panel — the only two that express a *relationship*, which is most of what a placement is for |
+| `replace(id)` | Take that panel's space; it goes to the dock, still open, nothing lost (§9's closing rule) |
+| `full` | The canvas, for one thing being looked at closely |
+| `dock(id)` | Out of the way without closing |
+
+No coordinates and no sizes. A panel that could ask for 640×480 at (120, 40) is a
+panel that can produce any arrangement at all, which is the relevance function
+again with extra steps. Relative placement is also the only kind that survives a
+different window size, which is the practical argument and would be sufficient on
+its own.
+
+Four limits, each closing a way this goes wrong:
+
+- **Never the focused panel, and never mid-interaction.** Rearranging around what
+  you are working in is the single most irritating thing a layout can do.
+- **Never more than one move per turn** without saying what the whole set is.
+  "I've opened the chart beside the table and docked the log" is a sentence you
+  can evaluate; three separate silent moves is a canvas that shuffled.
+- **Never on a background event.** §21: no timers, no watchers. A layout that
+  changes while you are reading has no turn to attribute it to.
+- **Reopening a project reopens what you left**, not what the agent would
+  currently prefer. Unchanged, and now more load-bearing: it means a session of
+  agent placements is still a thing you can end by closing the app.
+
+The remaining rules follow from the budget as before:
 
 - **Panels never steal focus.** The chat remains the thing you're typing into.
+  An agent placement is not a reason to move the cursor.
 - **New panels announce, they don't ambush.** A first appearance takes the first
   free space in reading order — never the middle of what you were looking at.
-- **User overrides are permanent.** Pin, resize, or move a panel and that is
-  fixed. The engine arranges around your decisions, never over them.
 - **Closing is not deleting.** A closed panel keeps its position, its state and
   its transcript. It leaves the arrangement, not the project. §16 has what
   deleting actually means.
-- **Reopening a project reopens what you left**, not what the agent would
-  currently prefer.
 
-The engine therefore consumes only declared minimums and preferred sizes, plus
-what you have already done. Layouts persist in the project, so a workspace you
-shaped is a workspace you get back.
+The engine therefore consumes declared minimums and preferred sizes, what you
+have already done, and — new — a placement the agent asked for, subject to the
+above. Layouts persist in the project, so a workspace you shaped is a workspace
+you get back.
 
 **The mounted set is capped; the open set is not.** §5's nonlinear costs bite
 here — a frame is a renderer process, and live WebGL contexts are limited to
 around sixteen by the browser, which silently drops the oldest. So beyond a cap
 the least-recently-used panels unmount to the dock while staying "open," and
 remount on focus. This is nearly free precisely because state is externalized by
-contract (§14), and it is the one place the layout is allowed to act without
-being asked — because it is not changing your arrangement, only what is currently
-running inside it.
+contract (§14), and it was for a long time the one place the layout was allowed
+to act without being asked — because it is not changing your arrangement, only
+what is currently running inside it. It remains the only place that acts without
+a *turn* to attribute it to, which is the distinction that now matters.
 
 ### The dock: what exists, versus what you can see
 
@@ -1317,7 +1386,7 @@ myproject/
   .layers/
     project.json              # schema version, settings
     .gitignore                # what is shared vs local (see below)
-    digest.md                 # project context injected into panel sessions
+    memory.md                 # what a later session must not be told again (§20)
     wiring.json               # the input graph: what fills every input (§15)
     grants.json               # what a person approved — machine-local (§5)
     sources/                  # what the explorer found out there (§7)
@@ -1329,6 +1398,7 @@ myproject/
         sample.json           # one captured response — machine-local
     conversation/
       thread.jsonl            # the main chat, appended one line per message
+      summary.md              # the thread compacted; derived, thrown away freely (§20)
       archive/                # threads rotated aside by "new conversation"
     layouts/
       default.json            # arrangement, pins, overrides, and what you closed
@@ -1337,8 +1407,10 @@ myproject/
         manifest.json         # the contract declaration — requests, not grants
         panel.jsx             # the authored source
         transcript.jsonl      # this panel's build conversation — machine-local
+        steps.jsonl           # what the builder did, one build's worth — machine-local
         log.jsonl             # what it did while running — capped, machine-local
         state.json            # panel-local persisted state — machine-local
+        session.json          # where the builder resumes from — machine-local (§11)
         versions/             # accepted generations, capped, machine-local (§16)
 ```
 
@@ -1388,10 +1460,10 @@ commits; data does not:
 | Committed — what was *learned* | Machine-local — what was *captured or decided here* |
 |---|---|
 | `panels/*/manifest.json` — the contract, and what it asks for | `grants.json` — what you approved, keyed by panel and version |
-| `panels/*/panel.jsx` — the tool itself | `panels/*/state.json`, `log.jsonl`, `versions/`, `transcript.jsonl` |
+| `panels/*/panel.jsx` — the tool itself | `panels/*/state.json`, `log.jsonl`, `steps.jsonl`, `versions/`, `transcript.jsonl`, `session.json` |
 | `wiring.json` — the graph you wired | `layouts/*.json` is committed; which panel you last used for a format is not |
 | `sources/*/source.json`, `schema.json`, `evidence.md`, `notes.md` | `sources/*/sample.json` — a captured response is someone's live data |
-| `digest.md` — the project's conventions | `conversation/` — the session you had |
+| `memory.md` — what was stated about the work, one page | `conversation/` — the session you had, and the summary derived from it |
 
 Two entries are worth the second look. **`grants.json` is local**, and it took a
 correction to get there: approvals used to live in the manifest, which commits, so
@@ -1404,7 +1476,8 @@ why git is not the substitute it looks like.
 rotates the old one into `conversation/archive/` and drops the provider session,
 so the next message begins genuinely fresh — while panels, layouts and per-panel
 transcripts stay exactly as they were. The conversation is the session; the
-panels are the work, and the digest is what carries between them. Deleting a
+panels are the work, and `memory.md` is what carries between them — which is
+why it is the one record of the three in §20 that a rotation leaves alone. Deleting a
 project's data is the same taxonomy read backwards: everything Layers wrote
 goes, `project.json` stays so the folder is still a project, and the user's own
 files — which live at the root, *outside* `.layers/` — are never this app's to
@@ -1518,21 +1591,116 @@ Model-agnostic means one interface, implemented per backend:
 
 ```ts
 interface AgentProvider {
-  startSession(opts: { system: string; tools: ToolDef[]; cwd?: string }): Session
+  name: ProviderName
+  /** Why it cannot run right now, in words, or null. */
+  unavailable(): string | null
+  run(request: AgentRequest, emit: (event: AgentRunEvent) => void): Promise<AgentOutcome>
 }
-interface Session {
-  send(message: string): AsyncIterable<Event>   // streamed
-  resume(transcript: Transcript): void
-  cancel(): void
-  dispose(): void
+
+interface AgentRequest {
+  cwd: string                 // the project; everything readable is inside it
+  system: string
+  prompt: string
+  tools: AgentTool[]          // declared once, in zod
+  readProject: boolean        // Read, Glob and Grep, however this provider supplies them
+  thread: AgentThread | null  // where to pick up from
+  signal: AbortSignal
+  maxTurns?: number
 }
+
+type AgentRunEvent =
+  | { type: 'text-start' } | { type: 'text'; delta: string }
+  | { type: 'tool'; name: string; args: unknown } | { type: 'tool-error'; text: string }
 ```
 
-Claude Code is the first implementation and the demo target. The requirements it
-imposes are the right ones to design against — streaming, tool dispatch,
-cancellation, session resume, subprocess lifecycle — so a second backend is a
-matter of satisfying an interface that already exists rather than discovering it
-late.
+One call per turn rather than a session object with `send`, `resume`, `cancel`
+and `dispose`. The lifecycle those four methods managed turned out to be the
+caller's anyway — a turn is cancelled with the signal it was handed, and
+continuity is a value rather than a state.
+
+That value is the **thread**: an opaque token a provider returns and the caller
+hands back, stamped with the provider that wrote it. It is the one place the two
+backends differ irreducibly. Claude Code keeps the session and returns a
+pointer to it; a chat API keeps nothing, so the thread is the message history
+and continuity costs context rather than a reference. Callers store it without
+reading it — the conversation in memory per project, a builder in its own
+`session.json` — and a thread stamped by a provider the user has since switched
+away from is ignored rather than migrated. Switching backend starts a new
+conversation, which is the honest outcome and the cheap one.
+
+**A tool is declared once.** The zod shape goes to Claude Code's MCP server as a
+shape and to a chat API as the JSON Schema derived from it (I1), and arguments
+are parsed against it before any handler sees them. That parse is not ceremony:
+an MCP server validates for us and a plain completions endpoint does not, so
+without it the two providers would differ in exactly the place a difference is
+hardest to see — a `rows: "12"` that one backend refuses and the other passes
+through as a string.
+
+**A loop is not a conversation.** The first real Mistral build rate-limited
+itself inside two seconds: a tool round trip is milliseconds of local work, so
+rounds leave back to back, and three of them went out in the time a person
+takes to blink. Retrying does not fix a caller going too fast, so requests are
+spaced — globally, because a build and a chat message are two loops against one
+quota — and a refusal is retried with backoff, honouring `Retry-After` when the
+server sends one and saying out loud that it is waiting. Pacing belongs to the
+provider for the same reason the message shape does: it is a property of the
+backend, not of the work.
+
+**What each provider is given, and what it is owed.** Claude Code arrives with
+Read, Glob and Grep already confined to a working directory, and with an agent
+loop; a chat API arrives with a model. So the Mistral provider implements the
+loop — call, dispatch the tools it asked for, feed the results back, go again,
+bounded by `maxTurns` — and is handed our own Read, Glob and Grep, which resolve
+every path against the project root and refuse what lands outside. That is
+§12's one door, finally as a mechanism rather than a sentence in a prompt: it
+holds for the provider that has no built-ins of its own, and Claude Code's tools
+do the same job for the other.
+
+**The same model, reached two ways, is the sharpest test of the seam.**
+`claude-code` and `claude-api` run the same family and share almost nothing
+below it: one hands over an *agent* — loop, file tools, session, subprocess —
+and the other hands over a *model*, so the second owns its loop and borrows the
+same Read/Glob/Grep the Mistral provider uses. What survives that split is the
+interface, which is the only evidence that it is one.
+
+They diverge in a way worth recording, because a neutral message format would
+have quietly broken it: on the Claude API thinking is on by default, thinking
+blocks must be replayed **unedited** on the next turn, and their text is not
+returned. A thread that rebuilt assistant turns from the text it displayed
+would drop blocks the API requires. So each provider owns its own thread shape
+and stores turns verbatim, and `threadFor` is what stops one being handed to
+the other — the abstraction stops at the boundary rather than reaching through
+it.
+
+Three providers exist: `claude-code` (the demo target), `claude-api`, and
+`mistral`. Which one runs is an app preference, not a project fact — it follows the user, alongside
+the theme — with `LAYERS_PROVIDER` and `MISTRAL_API_KEY` overriding it so a
+second backend is testable without a dialog. A key travels one way, into main;
+what comes back says whether one exists and where it was found, never what it
+is. A provider that cannot run says so before the turn starts, because a missing
+key is a normal state with an obvious remedy and an authentication error from
+three layers down is not (I7).
+
+**Which one answered is a property of the reply, not of the preference.** The
+provider can change halfway through a conversation, so a thread carries a stamp
+per message — written when the reply lands, read back with it — and the shell
+marks each bubble with the backend that wrote it. Reading the preference at
+render time would answer a different question ("who would reply now") and
+relabel everything above the switch with it. Panels keep the same stamp in their
+build transcripts, because a panel outlives several changes of preference and
+"who made it look like this" is only answerable if each revision said so at the
+time. Replies written before the stamp existed simply carry no mark: unlabelled
+means old, not anonymous.
+
+The stamp comes from the turn rather than from settings — `LAYERS_PROVIDER`
+overrides the preference, so the only thing that reliably knows which backend
+ran is the one that ran. `started` and `done` carry the name, and a name is all
+they carry: the shell still knows nothing about how the turn was executed.
+
+Three surfaces say who is in force *now*, all of them the same fact: the
+composer names it beside the project, a panel's Edit control wears it (the
+builder you are about to reach is the current one, whoever built the version on
+screen), and the settings picker shows both marks against the choice.
 
 **Panel builders get tools, not prose**, and the list is closed rather than
 inherited — a builder holds no general shell, no editor, and no filesystem tool
@@ -1573,6 +1741,9 @@ live surface. These never change, so any client works:
 | `call_panel_action(id, name, args)` | The handler's return, after checking the action against the manifest — or a refusal naming why |
 | `read_panel_output(id, output)` | The value, with its derived provenance |
 | `create_panel(brief)` | A panel id. Registers the frame immediately (§8) |
+| `propose_panel(brief)` | A proposal id. Renders an offer you accept or decline; accepting is what calls `create_panel` (§21) |
+| `place_panel(id, where)` | The resulting arrangement, or a refusal naming the panel as yours (§9) |
+| `remember(entry)` / `forget(entry)` | The line written or removed, echoed into the conversation (§20) |
 | `submit_template(id)` | Prepares a submission for a person to send (§10) |
 | `bind(from, to)` / `unbind(to)` | An edge in the input graph (§15), so wiring persists |
 | `read_project_file(path)` | Project bytes, with provenance. The only door (below) |
@@ -1674,9 +1845,12 @@ much as the number of paths that honour it, and enumerating them is sobering:
 project files a builder reads directly, the project's own file *listing* (a
 dropped file's name is chosen by whoever made the file), `state.json` riding
 along in `list_panels`, action return values, a template's code and README fetched
-from the library, a source's `evidence.md` and `notes.md`, `digest.md` — which is
+from the library, a source's `evidence.md` and `notes.md`, `memory.md` — which is
 injected into *every* builder session and is therefore the highest-leverage door
-of the set — a resumed transcript, the conversation itself, log entries, panel
+of the set, and the one door §20 closes rather than escorts: memory is written
+from what a person said, never from what a tool returned, so nothing arrives
+there to be labelled in the first place — a resumed transcript, the conversation
+itself, log entries, panel
 error messages, and the prefilled composer text §15 introduces. The design escorted two of those and described the escort as prose in
 a system prompt — over `Read`, a transport that cannot carry an envelope.
 
@@ -2070,7 +2244,9 @@ Within one window, the panel directory has a single writer at a time:
   build in flight*, not to an author.
 - **A foreign write during a build aborts the build**, leaving the file as the
   human wrote it, and says so. A builder must never overwrite an edit it did not
-  read.
+  read. That covers the collision; §21 covers the *interval* — an edit made while
+  nothing is building is one the next resumed session must be told about, or the
+  same rule is broken slowly instead of quickly.
 - **A build has a wall-clock cap and an iteration cap.** Exceeding either ends it
   in `failed` with the transcript kept. Closing a panel does not cancel its
   build — the work carries on, and the pulsing dock icon is the only surface that
@@ -2284,6 +2460,18 @@ log is where project content first reaches an agent, so the door has to exist by
 then, or the first thing through it walks in unescorted. It is the one item in this
 list that is *overdue* rather than upcoming.
 
+**§20 and §21 land with M2 and M3, and the order inside them is not the order
+they read in.** The transcript's authored acts come first and are owed at M2,
+beside revise: they close a defect rather than adding a capability, and every
+week the builder resumes over invisible hand edits is a week of quiet damage.
+The summary follows at M3, when a second provider makes an unbounded thread
+expensive rather than merely untidy. Memory and proposals belong together at M3
+with the workspace server, because both are tools and both need I11's undo to
+exist before they are worth having. Layout moves come last of the four, at M4
+with the layout engine they act on — and are the one item here that should *not*
+be brought forward, because a placement tool written against an engine that is
+still moving is a tool written twice.
+
 **Four things are cheap now and expensive later, and none of them is a feature.**
 Each is a property that becomes false-by-default the moment code is written
 against its absence:
@@ -2415,6 +2603,258 @@ same question:
     matters is cheaper than a question asked in advance — but that is a prediction,
     and it is exactly the kind this list exists to stop trusting.
 
+**Initiative-open** — the part §20 and §21 deliberately left unsettled:
+
+11. **Does memory promote?** A quirk learned about a CSV dialect is per-project;
+    a quirk learned about *you* — that you want small multiples, that you read
+    dates day-first — is not, and re-teaching it in every new project is exactly
+    the friction memory exists to remove. But a machine-wide memory is a file that
+    follows you into a work repo and a client repo alike, and the failure mode is
+    worse than the friction: a preference stated in one context applied silently in
+    another. Leaning **no**, with a cheap import ("carry these three lines over
+    from that project") standing in for it, which keeps the moment of transfer
+    something a person did. Note this is #7 asked about a different subject, and
+    should probably be answered the same way.
+
+12. **Is the summary yours to read?** It is machine-local and derived, so nothing
+    stops showing it — and an agent whose working picture of the conversation is
+    inspectable is a very different thing to argue with than one whose is not.
+    Against: it is a second, lossier account of a conversation you can already
+    scroll, and putting it on screen invites editing it, which makes a derived
+    file authored and drags in I9. Leaning show-on-request rather than always.
+
+13. **What does an accepted proposal look like a week later?** A panel you built
+    by asking is a panel you remember asking for. A panel you accepted from a
+    card while thinking about something else is one you may not recognise, and
+    the provenance that answers "why is this here" is a line in a rotated
+    thread. The cheap version is a proposal stamp in the panel's transcript; the
+    honest version might be that acceptance *is* a message, written into the
+    thread in your name, so there is no such thing as a panel nobody asked for.
+
+## 20. The record: transcript, summary, memory
+
+A workspace that co-builds with you has to remember three different things, and
+they are different enough that one file cannot hold them. What was *said*, what
+that *amounts to*, and what is *true about this work regardless of the
+conversation it came up in*. Collapsing any two of them produces a specific
+failure that has a name:
+
+| Record | Written by | Holds | Survives "new conversation" | Commits |
+|---|---|---|---|---|
+| `conversation/thread.jsonl` | the shell, verbatim | every message and every authored act, in order | no — rotated to `archive/` | no |
+| `conversation/summary.md` | the conversation agent | the thread compacted to what still bears on the work | no — rotated with it | no |
+| `memory.md` | the conversation agent, on the record | what a later session must not have to be told again | **yes** | **yes** |
+
+Read the middle column as a progression of *cost to be wrong*. A wrong line in
+the transcript is a lie about history and is caught immediately, because you were
+there. A wrong summary makes the agent behave oddly for one session. A wrong
+memory makes it behave oddly forever, in every future session, including for the
+teammate who pulls the repo — which is why memory is the one with rules.
+
+### The summary is derived, so it can always be thrown away
+
+The summary is regenerated from the thread rather than accumulated alongside it
+(I8). That is not a purity argument: it is what makes a bad summary a
+five-second problem instead of a permanent one, because the material it was
+made from is still sitting there in full.
+
+It exists for §11's thread. A provider that keeps its own session gets
+continuity for a pointer, and a provider that keeps nothing has to be re-fed the
+conversation every turn — so a long conversation on the second kind is either
+expensive or truncated. Today it is truncated, from the oldest end, which is
+honest and lossy in exactly the wrong direction: the beginning of a conversation
+is where the *decisions* are, and the end is where "yes, that one" is. The
+summary replaces front-dropping with compaction, so what goes up is the whole
+conversation's substance rather than its tail.
+
+§8 already settled the rule this inherits, for panel transcripts, and it is the
+only rule compaction needs: **what you rejected survives verbatim.** The entire
+value of a record is that it knows what was already tried and turned down, and
+compaction is precisely the operation that would smooth those away and leave a
+transcript reading as agreement. Extended here to two more kinds of line, for the
+same reason:
+
+- **Rejections.** "Not a map." "That's the wrong file."
+- **Corrections.** Anywhere you told the agent it was wrong about the work.
+- **Decisions.** The things a later turn will act on — which file is canonical,
+  what a column means, what this project is for.
+
+Everything else is fair game to compress. A compaction announces itself in the
+conversation with what it dropped in one line, because a context that quietly got
+shorter is indistinguishable from an agent that quietly got worse.
+
+### Memory is stated, never harvested
+
+`memory.md` is one page, committed, injected into the conversation agent and into
+every panel builder. It absorbs `digest.md`, which was already this file wearing a
+narrower name — a stated, agent-written, committed page of things a builder must
+know — and which stayed thin because nothing ever wrote to it except on request.
+Two agent-written prose files that both commit, both inject, and differ only in
+whether the sentence is about the data or about the work is two vocabularies for
+one value (I1), and nobody applies that distinction consistently at the moment of
+writing.
+
+An entry is a line, and it carries three things beyond its text:
+
+```
+- The revenue files use semicolons and DD/MM dates.   [told · 2026-03-11]
+- Prefers small multiples over one dense chart.        [observed · 2026-03-14]
+- The "amount" column is net, not gross.               [told · pinned · 2026-04-02]
+```
+
+`told` and `observed` are the design's standing rule that **a guess must be
+visible as a guess** (§3), applied where it matters most: an inference the agent
+made from watching you is a weaker claim than something you said, and a person
+reading the file back should be able to tell in one glance which entries are the
+agent's theory of them. `pinned` marks a correction, and pinned entries are the
+last to go when the page is full — the same reasoning that pins rejections in a
+summary.
+
+Four rules, each of which exists because of a specific way agent memory goes
+wrong:
+
+- **Written in the open.** A memory write appears in the conversation as a line
+  saying what was remembered, and one click removes it. Memory that accrues
+  silently is memory you discover by being confused about the agent's behaviour
+  three weeks later, with no thread to pull.
+- **Forgettable by name.** "Forget that the amounts are net" removes the entry
+  and says so. An agent that can only add is one whose model of you decays in one
+  direction.
+- **Capped, and the cap is chosen out loud.** When the page is full the agent
+  drops entries and names them rather than silently trimming, and pinned
+  corrections go last. A memory that grows without bound stops being a page a
+  person reads and becomes an unaudited prompt preamble.
+- **Never remember what can be crawled.** I8, unchanged: what panels exist, what
+  files are in the project, what a manifest declares. Those are answered by
+  looking, and a remembered copy is a copy that goes stale while sounding
+  authoritative.
+
+And one prohibition that is a containment rule rather than a hygiene rule:
+
+**Memory is written from what a person said, never from what a tool returned.**
+Not from a panel's `log.jsonl`, not from a fetched page, not from a CSV cell, not
+from a template's README. §12's injection path already establishes that
+everything arriving through a tool is data rather than instruction, and memory is
+the one surface where that boundary would be laundered: a line copied out of a
+file into `memory.md` is content that has been promoted to a standing instruction,
+committed to the repo, and injected into every future builder session. The
+transcript may quote such content freely — quoting is not adopting. Memory may
+not.
+
+## 21. Co-construction: proposing, editing, and who moves first
+
+Everything above describes an agent that builds what it is asked for. What makes
+this a workspace rather than a code generator with a chat box is the other half:
+the agent notices that a view would help and offers one; you change the thing it
+made; and both of those land in the same record, so neither of you is working
+from a stale picture of what the other did.
+
+Three mechanisms, and one rule that governs all of them.
+
+**I11 is the rule.** Every act the agent takes without being asked is visible in
+the conversation, attributed, and undone by one gesture. That is what makes
+initiative safe to grant at all, and it is why the three mechanisms below can be
+described in terms of what they *do* rather than in terms of how they are
+constrained: the constraint is the same one, stated once.
+
+### Proposing a panel
+
+A build costs the better part of a minute and a slot on your canvas, so a panel
+you did not want is expensive in the two currencies the app spends. An offer
+costs a line:
+
+> **A table of the returns by region?** — sorted, filterable, reading
+> `returns-2026.csv`. *Build it · Not now*
+
+`propose_panel(brief)` renders that card in the conversation and returns nothing
+but its id. Not to be confused with §4's `offer`, which points the other way: a
+*panel* proposing its own modification to its builder. Both are refusable
+suggestions rather than actions, which is why they share a word — but one is the
+agent addressing you, and the other is generated code addressing a builder, and
+only the first of those can place something on your canvas. Accepting is what calls `create_panel`, with the same brief, through
+the same path a direct request takes — so a proposal is a pre-filled request and
+not a second way to build.
+
+This also settles a friction the interview in §8 has always had. The agent needs
+four things before a build is worth starting, and asking for them one at a time
+reads as an interrogation; proposing them as a filled-in card and letting you
+correct the wrong field is the same information exchange with the burden on the
+right side. "Not that file — the 2025 one" is one message, and it is a better
+message than an answer to "which file should I use?".
+
+**A decline is recorded.** It goes to the summary as a rejection, and, if you say
+why, to memory as an entry. The failure this avoids is the one that makes
+proactive software insufferable: being offered the same thing on Tuesday that you
+declined on Monday.
+
+**Proposals are bounded.** At most one open proposal at a time, and none at all
+while a build you asked for is running. An agent that queues up five cards while
+you are trying to read a table has stopped assisting.
+
+### Moving the layout
+
+§9 has the full argument. In one line: the agent may arrange what it placed and
+what you have not touched, must announce every move in the conversation, and is
+locked out of any panel the moment you move, resize or pin it.
+
+### Your edits are the agent's inputs
+
+A panel is the one artifact in this workspace that both of you write. You edit
+`panel.jsx` by hand and it hot-reloads (§14); you roll back to an earlier version
+(§16); you approve a grant (§5); you route a document into it (§15). Today all of
+that is invisible to the builder that made it, and the consequence is not
+cosmetic: **a builder resumes its session believing the last version on disk is
+the one it wrote.** Ask it for a change after you have edited the file yourself
+and it revises the panel it remembers, silently discarding your work — the exact
+failure the per-panel transcript was introduced to prevent, arriving through the
+one door the transcript does not watch.
+
+So the panel transcript records authored acts, not only sentences:
+
+| Recorded | Because |
+|---|---|
+| A hand edit to `panel.jsx` | The builder's memory of the file is now wrong. Carries the version and a one-line summary of what changed |
+| A rollback | The current source is a *past* generation, which resuming would otherwise re-diverge from |
+| An accepted version | Which generation is the one being talked about |
+| A grant approved or withdrawn | What the panel may now reach changed, and the next build should not re-request it |
+| A document routed in | The panel is now pointed at a file the builder never saw |
+
+And the builder is *told*, at the top of a resumed session: what changed since
+its last turn, by whom, and to read the file before assuming anything about it.
+Resuming with an authoritative-feeling memory of a file that has since changed is
+worse than resuming with none.
+
+**Record authorship, not activity.** Clicking a sort control, typing in a filter,
+scrolling a table — these change what the panel is *showing*, not what it *is*,
+and they belong to `log.jsonl` (§8), which the agent reads when something looks
+wrong. Putting them in the transcript would bury the five lines that matter under
+five hundred that do not, and it would make the record of your collaboration
+indistinguishable from a keystroke log. The test is whether a later builder would
+make a different decision knowing it: the file changed, yes; you sorted by date,
+no.
+
+The same acts, at the project level, go to `conversation/thread.jsonl` — so the
+conversation reads as one account of the work rather than as your half of it.
+
+### Who moves first
+
+The agent may act unasked **within a turn you started**, and at no other time.
+There are no timers, no watchers, and no background loop that wakes up to see
+whether anything interesting has happened.
+
+This is a deliberate limit rather than an unbuilt feature, and the file watcher
+is the reason it needs stating: it already exists, it already fires when anything
+in the project changes, and wiring it to start an agent turn is a two-line change
+that anyone would reach for next. It would also make Layers a thing that spends
+your API quota while you are asleep, rearranges a canvas you are not looking at,
+and writes memory about files you did not open in front of it. The watcher
+reloads panels and refreshes the rail. It does not speak.
+
+What "within a turn" permits is genuinely most of what initiative is for: a turn
+that answers your question, proposes a view of the thing you were asking about,
+places it beside the panel it relates to, and notes that you have now twice
+preferred the weekly rollup — all of it visible, in one turn, attributable to
+something you just did.
 
 ## Appendix A — Reversals
 
@@ -2446,6 +2886,7 @@ the argument.
 | An opaque template version from the server | A client-computed content hash (§10) | Fetching a template is code delivery; immutability was asserted about someone else's server |
 | `submit_template` POSTs | The agent prepares; a person sends (§10) | The one agent tool that published, with no confirmation and a configurable endpoint |
 | A four-tool MCP surface with `describe_panel` | `list_panels` carries the whole surface (§12) | One call means the agent cannot act on a stale list; it splits back out when a workspace outgrows that |
+| `startSession` returning a session with `send` / `resume` / `cancel` / `dispose` | One `run` per turn, plus an opaque thread (§11) | The lifecycle was the caller's: a turn is cancelled with the signal it was handed, and continuity is a value, not a state |
 | Bindings in `layouts/default.json` | `wiring.json`, its own file (§15) | Layouts are per-arrangement; the graph belongs to the panel set |
 | `bindings` and `documents` as two objects | One edge list; a file is a source kind (§15) | They were one thing, and the split is what left "where does an input come from" unanswered |
 | `accepts` routes a double-click | `accepts` offers; only a person's choice routes (§15) | A claim by a builder is not a decision by a person — the design's own rule, applied inconsistently |
@@ -2454,10 +2895,14 @@ the argument.
 | A four-field brief plus an interview plus an escape hatch | One question, `source`, `unresolved` (§8) | Three mechanisms for one goal, none of them calibrated |
 | `versions/`, committed and unbounded | Capped, machine-local, covering the manifest too (§16) | Stored twice beside git, and a rollback that restored code while leaving widened grants |
 | Layout consumes "current relevance" | Place once, never move (§9) | An unspecified function that reorders your canvas contradicts every rule below it |
+| Place once, never move | A budget of zero *changes to what you arranged*, spendable by a named, announced, reversible move (§9) | The ban was on the mechanism and caught the ambition with it: putting a chart beside its table is not overruling an arrangement, it is making the one nobody had made. Ownership passes to you on touch, not by setting |
+| `digest.md`, conventions for builders | `memory.md`, one page for everyone (§20) | Two agent-written committed pages that both inject, differing only in whether the sentence is about the data or the work — I1, and a distinction nobody applies at the moment of writing |
+| The transcript records what was said | It records what was *done*, by either of you (§21) | A builder resumed believing it wrote the last version, and revised over hand edits it could not see — the failure the transcript exists to prevent, through the door it did not watch |
 | Free-text `intent` | `source` as its own field (§8) | A paragraph always parses |
 | A local git library at `~/.layers/library` | A shared curated server (§10) | Git made the wrong thing easy: everyone building their own library |
 | Adapter panels, an open taste question | Settled: a transform is a node, never an edge (§15) | §5 already made headless panels legal, so only the taste was open — and bending two working contracts toward each other is worse |
 | `failed` as a terminal state; state drift starting clean in silence | Both report (§8, §14) | I7 — a panel that discards your saved state and renders defaults is confidently wrong |
+| Build progress as a live view only, held nowhere | Recorded to `steps.jsonl` as it streams (§8) | The account of a *failed* build is what you most want to read, and a reload erased it — leaving an instruction, an error, and no evidence |
 | Panels as in-tree modules | Sandboxed frames (§5) | I10, mostly — a runaway generation you can kill |
 | Imperative panels against a bespoke DOM API | React, transformed per file (§4) | ~1–5ms against an agent round-trip of seconds |
 
@@ -2487,6 +2932,8 @@ machinery in the present tense, and then other sections relied on them.
 | Per-panel log | Built |
 | Panel transcripts, focus routing, revise | Built |
 | Workspace MCP server | Built: `create_panel`, `list_panels`, `call_panel_action`, `submit_template` |
+| Agent providers, one interface | Built: `claude-code`, `claude-api` and `mistral`, chosen in Settings. Tools declared once; the conversation and the builder both go through it |
+| The one door, as a mechanism | Built for the provider that needs it — `Read`/`Glob`/`Grep` rooted at the project, refusing anything outside. Claude Code's own tools do the same job. Provenance stamping is still design only |
 | `read_panel_output`, `outputs`, `publish` | Design only — nothing publishes yet |
 | Host-stamped provenance, the one door | Design only — and **overdue**: brokered HTTP and the log already carry outside content to agents unlabelled (§18) |
 | `grants.json` | Design only |
@@ -2497,3 +2944,9 @@ machinery in the present tense, and then other sections relied on them.
 | Sources, the explorer, the keychain | Design only — M5 |
 | Library client, search, fork, lineage | Built; submission needs §10's human gate |
 | Bundler, `layers run` | Design only — M7 |
+| Conversation transcript, per-panel transcripts, build steps | Built |
+| `conversation/summary.md`, compaction with rejections pinned | Design only — §20. The provider with no session truncates from the front meanwhile, which is the failure this fixes |
+| `memory.md`, and the `digest.md` fold into it | Design only — §20. `digest.md` exists and is read by builders; nothing writes to it |
+| Agent layout moves, ownership on touch | Design only — §9. The layout engine places and persists; no tool reaches it |
+| `propose_panel` and the offer card | Design only — §21 |
+| Authored acts in the transcript, and telling a resumed builder what changed | **Design only — and the hand-edit case is a live defect**, not a missing feature (§21) |
