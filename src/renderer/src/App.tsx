@@ -372,6 +372,25 @@ export function App(): React.JSX.Element {
         return
       }
 
+      /**
+       * An act, not a reply (DESIGN §20): the agent wrote a line to memory. It
+       * lands in the conversation where it happened, beside the turn that did
+       * it, and leaves the reply in flight alone — a note mid-turn must not
+       * clear what is still streaming.
+       */
+      if (event.type === 'note') {
+        const note: StoredMessage = {
+          id: crypto.randomUUID(),
+          role: 'event',
+          text: event.text,
+          at: new Date().toISOString(),
+        }
+        setMessages((previous) => [...previous, note])
+        const project = projectRef.current
+        if (project !== null) void window.layers.conversation.append(project.path, note)
+        return
+      }
+
       setStreaming(null)
 
       const text = event.type === 'done' ? event.text.trim() : `⚠ ${event.message}`

@@ -1,8 +1,8 @@
 import { ipcMain, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { AGENT_CHANNELS, type AgentEvent } from '../shared/agent'
 import { PANEL_CHANNELS } from '../shared/panel'
+import { formatMemory, loadMemory } from './memory'
 import { runTurn, type AgentActions } from './conversationAgent'
 import type { AgentThread } from './providers'
 import { submitTemplate } from './library'
@@ -52,12 +52,11 @@ async function startBuild(
   getWindow: () => BrowserWindow | null,
   revision?: string,
 ): Promise<void> {
-  let digest = ''
-  try {
-    digest = await readFile(workspacePaths.digest(project), 'utf8')
-  } catch {
-    /* Optional: a project without one simply gives the builder less. */
-  }
+  // The one page every builder is given (§20). Absent is a normal state — a
+  // project nobody has told anything simply gives the builder less.
+  const memory = formatMemory(
+    await loadMemory(workspacePaths.memory(project), workspacePaths.digest(project)),
+  )
 
   await buildPanel({
     project,
@@ -65,7 +64,7 @@ async function startBuild(
     panelDir: panelDirectory(project, descriptor.id),
     title: descriptor.title,
     intent,
-    digest,
+    memory,
     onWritten: () => {
       getWindow()?.webContents.send(PANEL_CHANNELS.changed, descriptor.id)
     },

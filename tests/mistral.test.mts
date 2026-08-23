@@ -68,6 +68,10 @@ const callTool = (name: string, args: string, id = 'abc123'): unknown => ({
 })
 const stop = (reason: string): unknown => ({ choices: [{ delta: {}, finish_reason: reason }] })
 
+/** Narrowed rather than cast: a thread that carries history has `messages`. */
+const messagesOf = (thread: AgentThread | null): readonly unknown[] =>
+  thread !== null && 'messages' in thread ? thread.messages : []
+
 /** Paced to nothing: the spacing itself is tested on its own, below. */
 const FAST = { minIntervalMs: 0, maxAttempts: 5, backoffMs: 1 }
 
@@ -165,7 +169,7 @@ serve([
     content: 'Panel "Sales" created.',
   })
   check('the tools go up with the request', (requests[0]?.['tools'] as { function: { name: string } }[])[0]?.function.name, 'create_panel')
-  check('the whole exchange is in the thread', (thread as { messages: unknown[] }).messages.length, 4)
+  check('the whole exchange is in the thread', messagesOf(thread).length, 4)
 }
 
 /* ------------------------------------------------- what the model gets wrong -- */

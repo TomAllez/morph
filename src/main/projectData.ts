@@ -22,6 +22,8 @@ export interface ProjectData {
   readonly panels: string
   readonly layouts: string
   readonly digest: string
+  /** The page the digest became (§20). Agent-written, and as project-scoped as the rest. */
+  readonly memory: string
 }
 
 /**
@@ -103,8 +105,8 @@ async function countMessages(thread: string): Promise<number> {
 
 /**
  * Empty the project of everything Layers wrote: panels and their transcripts,
- * versions and state, the conversation and its archives, layouts, and the
- * digest.
+ * versions and state, the conversation and its archives, layouts, and what the
+ * agent remembered.
  *
  * What is deliberately *not* removed:
  *
@@ -133,6 +135,7 @@ export async function clearProjectData(data: ProjectData): Promise<Cleared> {
   await rm(data.panels, { recursive: true, force: true })
   await rm(data.layouts, { recursive: true, force: true })
   await rm(data.digest, { force: true })
+  await rm(data.memory, { force: true })
 
   return cleared
 }

@@ -1388,6 +1388,7 @@ myproject/
     project.json              # schema version, settings
     .gitignore                # what is shared vs local (see below)
     memory.md                 # what a later session must not be told again (§20)
+    digest.md                 # absorbed into memory.md on first read; kept, not consulted
     wiring.json               # the input graph: what fills every input (§15)
     grants.json               # what a person approved — machine-local (§5)
     sources/                  # what the explorer found out there (§7)
@@ -2960,7 +2961,7 @@ machinery in the present tense, and then other sections relied on them.
 | Bundler, `layers run` | Design only — M7 |
 | Conversation transcript, per-panel transcripts, build steps | Built |
 | `conversation/summary.md`, compaction with rejections pinned | Design only — §20. The provider with no session truncates from the front meanwhile, which is the failure this fixes |
-| `memory.md`, and the `digest.md` fold into it | Design only — §20. `digest.md` exists and is read by builders; nothing writes to it |
+| `memory.md`, and the `digest.md` fold into it | Built: `remember` / `forget`, stamped `told`/`observed`/`pinned`, capped with named eviction, injected into the conversation and every build. An existing `digest.md` becomes the new page's preamble on first read |
 | Agent layout moves, ownership on touch | Design only — §9. The layout engine places and persists; no tool reaches it |
 | `propose_panel` and the offer card | Design only — §21 |
 | Authored acts in the transcript, and telling a resumed builder what changed | Built for the two that corrupt work — a source edit from outside, and a rollback. Grants approved and documents routed in are design only (§21) |

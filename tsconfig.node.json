@@ -28,6 +28,11 @@
     // The dev launcher and the stand-in library server. Typechecked with
     // everything else: they are how the app is started, so a break in them is a
     // break in `npm run dev`.
-    "tools/**/*.mts"
+    "tools/**/*.mts",
+    // The headless tests, for the reason one of them found the hard way: they
+    // build fixtures against main's own interfaces, so a field added to one is
+    // a test that compiles fine and throws at run time. Typechecking them turns
+    // that into the error it always was.
+    "tests/**/*.mts"
   ]
 }

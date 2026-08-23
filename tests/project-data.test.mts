@@ -46,6 +46,7 @@ async function project(): Promise<ProjectData> {
     panels: join(layers, 'panels'),
     layouts: join(layers, 'layouts'),
     digest: join(layers, 'digest.md'),
+    memory: join(layers, 'memory.md'),
   }
   await mkdir(data.conversation, { recursive: true })
   await mkdir(data.layouts, { recursive: true })
@@ -54,6 +55,7 @@ async function project(): Promise<ProjectData> {
   await writeFile(join(data.panels, 'grid', 'panel.jsx'), 'export default () => null\n', 'utf8')
   await writeFile(join(layers, 'project.json'), '{"name":"p"}\n', 'utf8')
   await writeFile(data.digest, '# digest\n', 'utf8')
+  await writeFile(data.memory, '- Weeks start on Monday.  [told · 2026-08-23]\n', 'utf8')
   await writeFile(data.thread, message('a') + message('b'), 'utf8')
   return data
 }
@@ -108,6 +110,10 @@ async function project(): Promise<ProjectData> {
   check('archives go with it', await exists(data.archive), false)
   check('layouts are gone', await exists(data.layouts), false)
   check('the digest is gone', await exists(data.digest), false)
+  // Memory is knowledge the agent wrote *about this project*, so it goes with
+  // the rest of what Layers wrote — a reset that left it behind would carry the
+  // old project's conventions into the empty one.
+  check('and what the agent remembered goes with it', await exists(data.memory), false)
 
   // What makes this a reset rather than a delete: the project is still a project.
   const layers = join(data.panels, '..')

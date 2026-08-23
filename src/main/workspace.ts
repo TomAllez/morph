@@ -36,6 +36,15 @@ export const workspacePaths = {
   root: (project: string) => join(project, LAYERS_DIR),
   manifest: (project: string) => join(project, LAYERS_DIR, PROJECT_FILE),
   gitignore: (project: string) => join(project, LAYERS_DIR, '.gitignore'),
+  /**
+   * What a later session must not have to be told again (§20). Committed:
+   * this is knowledge, not the session you had.
+   */
+  memory: (project: string) => join(project, LAYERS_DIR, 'memory.md'),
+  /**
+   * The page memory absorbed. Still read *once*, to become the new page's
+   * preamble, so a project that wrote one does not lose it.
+   */
   digest: (project: string) => join(project, LAYERS_DIR, 'digest.md'),
   conversation: (project: string) => join(project, LAYERS_DIR, 'conversation'),
   thread: (project: string) => join(project, LAYERS_DIR, 'conversation', 'thread.jsonl'),
@@ -161,6 +170,7 @@ function projectData(project: string): ProjectData {
     panels: workspacePaths.panels(project),
     layouts: workspacePaths.layouts(project),
     digest: workspacePaths.digest(project),
+    memory: workspacePaths.memory(project),
   }
 }
 

@@ -124,6 +124,10 @@ await new Promise<void>((resolve) => {
   })
 })
 
+/** Narrowed rather than cast: a thread that carries history has `messages`. */
+const messagesOf = (thread: AgentThread | null): readonly unknown[] =>
+  thread !== null && 'messages' in thread ? thread.messages : []
+
 const run = async (
   prompt: string,
   tools: Parameters<ReturnType<typeof claudeApiProvider>['run']>[0]['tools'],
@@ -162,7 +166,7 @@ serve([{ blocks: [...frames.text(0, 'Hel', 'lo.')], stop: 'end_turn' }])
   check('the model is the one configured', requests[0]?.['model'], 'claude-opus-5')
   check(
     'the thread carries the conversation back',
-    (thread as { messages: unknown[] }).messages,
+    messagesOf(thread),
     [
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: [{ type: 'text', text: 'Hello.' }] },
@@ -181,7 +185,7 @@ serve([
   // The rule with no analogue in the other providers: thinking blocks come
   // back with the assistant turn and must be replayed unedited. A thread that
   // stored only the text it displayed would drop them silently.
-  check('the assistant turn keeps its thinking block', (first.thread as { messages: { content: unknown }[] }).messages[1]?.content, [
+  check('the assistant turn keeps its thinking block', (messagesOf(first.thread) as { content: unknown }[])[1]?.content, [
     { type: 'thinking', thinking: 'weighing it up', signature: 'sig-abc' },
     { type: 'text', text: 'Done.' },
   ])
@@ -246,7 +250,7 @@ serve([
     (requests[0]?.['tools'] as { input_schema: unknown }[])[0]?.input_schema,
     { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false },
   )
-  check('the whole exchange is in the thread', (thread as { messages: unknown[] }).messages.length, 4)
+  check('the whole exchange is in the thread', messagesOf(thread).length, 4)
 }
 
 /* -------------------------------------------- parallel calls, one answer -- */

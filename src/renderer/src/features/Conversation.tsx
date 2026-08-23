@@ -121,7 +121,22 @@ export function Conversation({
           className={`flex flex-col gap-3 ${dimmed ? 'pointer-events-none' : 'pointer-events-auto'}`}
         >
           {messages.map((message) =>
-            message.role === 'user' ? (
+            /**
+             * Not a bubble, because nobody said it: the agent wrote a line to
+             * memory and this is the record of the act (DESIGN §20). Quiet, in
+             * the gutter's width, and legible enough to notice — memory that
+             * accrues invisibly is the thing I11 exists to prevent.
+             */
+            message.role === 'event' ? (
+              <p
+                key={message.id}
+                className="flex items-center gap-2 self-stretch px-1 text-[11px] text-muted
+                           before:h-px before:w-4 before:bg-border before:content-['']
+                           after:h-px after:flex-1 after:bg-border after:content-['']"
+              >
+                {message.text}
+              </p>
+            ) : message.role === 'user' ? (
               <div key={message.id} className={bubble('user')}>
                 {/* Left verbatim: what you typed is not a document to reformat. */}
                 <p className="whitespace-pre-wrap">{message.text}</p>

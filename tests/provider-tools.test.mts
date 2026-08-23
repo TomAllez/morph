@@ -1,4 +1,4 @@
-import { globToRegExp, insideProject, projectFileTools } from '../src/main/providers/projectFiles.ts'
+import { globToRegExp, projectFileTools } from '../src/main/providers/projectFiles.ts'
 import { defineTool, parameterSchema } from '../src/main/providers/tool.ts'
 import { threadFor } from '../src/main/providers/types.ts'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'

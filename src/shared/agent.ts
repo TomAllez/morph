@@ -16,6 +16,14 @@ import type { ProviderName } from './provider'
 export type AgentEvent =
   | { readonly type: 'started'; readonly turnId: string; readonly provider: ProviderName }
   | { readonly type: 'text'; readonly turnId: string; readonly delta: string }
+  /**
+   * Something the agent *did*, rather than said — a line written to memory
+   * (DESIGN §20). It rides the turn's own stream because that is what makes it
+   * visible where the act happened: memory that accrues silently is memory you
+   * discover by being confused about the agent's behaviour three weeks later,
+   * with no thread to pull (I11).
+   */
+  | { readonly type: 'note'; readonly turnId: string; readonly text: string }
   | {
       readonly type: 'done'
       readonly turnId: string

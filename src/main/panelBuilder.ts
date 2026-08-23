@@ -380,8 +380,12 @@ export interface BuildRequest {
   readonly panelDir: string
   readonly title: string
   readonly intent: string
-  /** Project context, so a panel fits the work rather than floating free. */
-  readonly digest: string
+  /**
+   * What is already known about this project (§20) — conventions, quirks, and
+   * whatever the conversation agent was told to remember. Injected into every
+   * build, which is what makes it the highest-leverage page in the project.
+   */
+  readonly memory: string
   /**
    * Called after each accepted write. This is the builder-checkpoint trigger
    * from DESIGN §12 — the file watcher is the *other* one, and relying on it
@@ -754,7 +758,7 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
     `- Top level of the project:`,
     await topLevel(request.project),
     '',
-    request.digest === '' ? '' : `ABOUT THIS PROJECT\n${request.digest}`,
+    request.memory === '' ? '' : `ABOUT THIS PROJECT\n${request.memory}`,
   ]
     .join('\n')
     .trim()
