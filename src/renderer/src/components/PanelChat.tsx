@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { ProviderMark } from '@/components/ProviderMark'
 import type { StoredMessage } from '@shared/conversation'
 import type { BuildStep } from '@shared/panel'
+import { PROVIDER_LABELS, type ProviderName } from '@shared/provider'
 import { useBuildClock } from '@/useBuildClock'
 
 interface PanelChatProps {
@@ -9,6 +11,8 @@ interface PanelChatProps {
   readonly busy: boolean
   /** The current build, step by step. Replaced by the next one. */
   readonly steps: readonly BuildStep[]
+  /** Who takes the next instruction. Past ones say for themselves who took them. */
+  readonly provider: ProviderName
   readonly onSend: (text: string) => void
   readonly onClose: () => void
 }
@@ -39,6 +43,7 @@ export function PanelChat({
   thread,
   busy,
   steps,
+  provider,
   onSend,
   onClose,
 }: PanelChatProps): React.JSX.Element {
@@ -73,6 +78,9 @@ export function PanelChat({
   return (
     <div className="absolute inset-0 flex flex-col bg-raised/95 backdrop-blur-sm">
       <div className="flex shrink-0 items-baseline gap-2 border-b border-border px-3 py-1.5">
+        <span className="self-center" title={PROVIDER_LABELS[provider]}>
+          <ProviderMark provider={provider} size={12} labelled />
+        </span>
         <span className="text-[11px] text-ink">builder</span>
         <span className="truncate text-[11px] text-muted">{title}</span>
         <button
@@ -92,18 +100,32 @@ export function PanelChat({
               Ask for a change and the builder that made this panel will apply it.
             </p>
           )}
-          {thread.map((message) => (
-            <p
-              key={message.id}
-              className={`rounded-lg px-2 py-1 text-[11px] leading-5 whitespace-pre-wrap ${
-                message.role === 'user'
-                  ? 'self-end max-w-[90%] bg-selection'
-                  : 'self-start max-w-full text-muted'
-              }`}
-            >
-              {message.text}
-            </p>
-          ))}
+          {thread.map((message) =>
+            message.role === 'user' ? (
+              <p
+                key={message.id}
+                className="max-w-[90%] self-end rounded-lg bg-selection px-2 py-1 text-[11px]
+                           leading-5 whitespace-pre-wrap"
+              >
+                {message.text}
+              </p>
+            ) : (
+              // Marked with whoever built that revision, which is not always
+              // whoever would build the next one: a panel outlives a preference.
+              <div key={message.id} className="flex max-w-full items-start gap-1.5 self-start">
+                {message.by === undefined ? (
+                  <span className="w-3 shrink-0" aria-hidden />
+                ) : (
+                  <span className="mt-2 shrink-0" title={PROVIDER_LABELS[message.by]}>
+                    <ProviderMark provider={message.by} size={12} labelled />
+                  </span>
+                )}
+                <p className="min-w-0 rounded-lg px-1 py-1 text-[11px] leading-5 whitespace-pre-wrap text-muted">
+                  {message.text}
+                </p>
+              </div>
+            ),
+          )}
           {/* What the builder is actually doing. The elapsed column is the point:
               a stalled build shows as a gap, not as an absence. */}
           {steps.length > 0 && (

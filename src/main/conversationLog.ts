@@ -1,4 +1,5 @@
 import type { MessageRole, StoredMessage } from '../shared/conversation'
+import { isProviderName } from '../shared/provider.ts'
 
 /**
  * Parsing the JSONL thread. Free of Electron imports so the rules are testable
@@ -11,10 +12,13 @@ function isRole(value: unknown): value is MessageRole {
 
 export function asMessage(value: unknown): StoredMessage | null {
   if (typeof value !== 'object' || value === null) return null
-  const { id, role, text, at } = value as Record<string, unknown>
+  const { id, role, text, at, by } = value as Record<string, unknown>
   if (typeof id !== 'string' || typeof text !== 'string' || typeof at !== 'string') return null
   if (!isRole(role)) return null
-  return { id, role, text, at }
+  // Provenance is dropped rather than rejected when it is not a name we know: a
+  // thread written by a build that had a third provider still reads, it just
+  // shows no mark against those replies.
+  return isProviderName(by) ? { id, role, text, at, by } : { id, role, text, at }
 }
 
 /**

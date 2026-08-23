@@ -1,4 +1,3 @@
-import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk'
 import { readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -12,7 +11,15 @@ import { fetchTemplate, libraryConfigured, searchTemplates, type TemplateOrigin 
 import { asExtension, writeDeclaration } from './panelManifest'
 import { ensurePackages } from './packages'
 import { checkPanelSource } from './panelTransform'
-import { appendTranscript, readSessionId, writeSessionId } from './panelTranscript'
+import {
+  MAX_STEPS,
+  appendStep,
+  appendTranscript,
+  beginSteps,
+  readThread,
+  writeThread,
+} from './panelTranscript'
+import { defineTool, selectProvider, type AgentThread } from './providers'
 
 /**
  * The panel builder (DESIGN §6).
@@ -22,14 +29,14 @@ import { appendTranscript, readSessionId, writeSessionId } from './panelTranscri
  * builder wants different tools and a different brief.
  *
  * It can *read* the project it is building for, and can *write* exactly one
- * file: its own `panel.jsx`. No shell, no edits, no network. Widening happens
- * through `allowedTools`, which is the real boundary — `bypassPermissions` only
- * says "do not ask about the tools already allowed", and it has to be set
- * because Layers has no permission UI: a prompt would hang the build with
- * nothing able to answer it.
+ * file: its own `panel.jsx`. No shell, no edits, no network. The list of tools
+ * it is handed *is* the boundary — there is no wider set to fall back to, and
+ * no permission prompt anywhere in Layers that could stop a call, so a tool the
+ * builder should not have is one it must never be given.
  *
- * Claude-specific for now; the seam a second provider replaces is this file
- * plus `agentClaudeCode.ts`.
+ * Provider-agnostic (DESIGN §11): this file says what a builder is briefed
+ * with, what it may call, and what its progress looks like. Which backend runs
+ * the loop is `providers/`.
  */
 
 /**
@@ -384,7 +391,8 @@ export interface BuildRequest {
   readonly onWritten: () => void
   /**
    * Streamed to the panel while the build runs, so a long generation and a dead
-   * one stop looking the same. Ephemeral — see BuildStep.
+   * one stop looking the same, and written to `steps.jsonl` on the way past so
+   * a reload does not erase the account of a build you were reading.
    */
   readonly onProgress: (step: BuildStep) => void
   /**
@@ -469,74 +477,39 @@ function argSummary(input: unknown): string {
   return ''
 }
 
-function blocksOf(message: unknown): Record<string, unknown>[] {
-  const content = (message as { message?: { content?: unknown } }).message?.content
-  if (!Array.isArray(content)) return []
-  return content.filter(
-    (block): block is Record<string, unknown> => typeof block === 'object' && block !== null,
-  )
-}
-
-function resultText(block: Record<string, unknown>): string {
-  const content = block['content']
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((part) =>
-      typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string'
-        ? String((part as { text: string }).text)
-        : '',
-    )
-    .join(' ')
-}
-
-/**
- * What a message is worth showing as. Deliberately lossy: the builder's own
- * sentences and its tool calls are the shape of the work, and everything else is
- * protocol. Successful tool results are dropped — the call already said what was
- * happening — but failures are kept, because a build that loops on a rejected
- * write_panel is the most common slow build there is, and it is invisible
- * otherwise.
- */
-function stepsFor(message: unknown, elapsed: number): BuildStep[] {
-  const type = (message as { type?: unknown }).type
-  const steps: BuildStep[] = []
-
-  if (type === 'assistant') {
-    for (const block of blocksOf(message)) {
-      if (block['type'] === 'text' && typeof block['text'] === 'string') {
-        const text = clip(block['text'])
-        if (text !== '') steps.push({ at: elapsed, kind: 'text', text })
-      }
-      if (block['type'] === 'tool_use' && typeof block['name'] === 'string') {
-        // The MCP prefix is plumbing; `write_panel` is the name it was told.
-        const name = block['name'].replace(/^mcp__[^_]+__/, '')
-        const args = argSummary(block['input'])
-        steps.push({ at: elapsed, kind: 'tool', text: args === '' ? name : `${name} — ${args}` })
-      }
-    }
-  }
-
-  if (type === 'user') {
-    for (const block of blocksOf(message)) {
-      if (block['type'] === 'tool_result' && block['is_error'] === true) {
-        steps.push({ at: elapsed, kind: 'error', text: clip(resultText(block)) })
-      }
-    }
-  }
-
-  return steps
-}
-
 export async function buildPanel(request: BuildRequest): Promise<{ written: boolean }> {
   let written = false
   const startedAt = Date.now()
   const seconds = (): number => (Date.now() - startedAt) / 1000
   const elapsed = (): string => `${seconds().toFixed(1)}s`
+
+  /**
+   * One way out for progress: to the panel that is waiting, and to disk.
+   *
+   * Both, rather than either. The stream is what makes a long build legible
+   * while it runs; the file is what makes it legible afterwards, and after a
+   * reload — which is when you most want to read why a build failed.
+   */
+  let recorded = 0
+  const emitStep = (next: BuildStep): void => {
+    request.onProgress(next)
+    if (recorded > MAX_STEPS) return
+    recorded += 1
+    void appendStep(
+      request.panelDir,
+      recorded > MAX_STEPS
+        ? { at: next.at, kind: 'text', text: `… further steps not recorded (over ${String(MAX_STEPS)}).` }
+        : next,
+    )
+  }
   const step = (kind: BuildStep['kind'], text: string): void => {
-    request.onProgress({ at: seconds(), kind, text })
+    emitStep({ at: seconds(), kind, text })
   }
   log(request.panelId, `start — "${request.title}"`)
+  // Truncated first, for the same reason the 'start' step clears the panel's
+  // list: a revision is a new build, not a continuation of the last one.
+  await beginSteps(request.panelDir)
+
   // First, and its kind is what tells the panel to clear the previous build's
   // steps — so a revision does not read as a continuation of the last one.
   step('start', request.revision ?? request.intent)
@@ -546,244 +519,208 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
   // stamp is the one field that can never be reconstructed later (DESIGN §8).
   let forked: TemplateOrigin | null = null
 
-  const server = createSdkMcpServer({
-    name: 'panel',
-    version: '1.0.0',
-    tools: [
-      tool(
-        'search_library',
-        'Search the shared panel library for a template to adapt. Call this before writing a panel.',
-        {
-          query: z
-            .string()
-            .describe('What the panel is, in a few words — e.g. "3d mesh viewer", "csv table".'),
-        },
-        async ({ query }) => {
-          if (!libraryConfigured()) {
-            return {
-              content: [
-                { type: 'text', text: 'No library is configured. Write the panel yourself.' },
-              ],
-            }
-          }
-          const found = await searchTemplates(query)
-          log(request.panelId, `${elapsed()} search_library "${query}" -> ${String(found.length)}`)
-          step('tool', `search_library "${query}" — ${String(found.length)} result(s)`)
+  const tools = [
+    defineTool(
+      'search_library',
+      'Search the shared panel library for a template to adapt. Call this before writing a panel.',
+      {
+        query: z
+          .string()
+          .describe('What the panel is, in a few words — e.g. "3d mesh viewer", "csv table".'),
+      },
+      async ({ query }) => {
+        if (!libraryConfigured()) {
+          return { text: 'No library is configured. Write the panel yourself.' }
+        }
+        const found = await searchTemplates(query)
+        log(request.panelId, `${elapsed()} search_library "${query}" -> ${String(found.length)}`)
+        step('tool', `search_library "${query}" — ${String(found.length)} result(s)`)
+        return {
+          text:
+            found.length === 0
+              ? 'Nothing matched. Write the panel yourself.'
+              : JSON.stringify(found, null, 2),
+        }
+      },
+    ),
+    defineTool(
+      'fork_template',
+      'Fetch a library template to adapt: its code, actions, dependencies and README.',
+      {
+        name: z.string().describe('Template name, exactly as search_library returned it.'),
+      },
+      async ({ name }) => {
+        const template = await fetchTemplate(name)
+        if (template === null) {
           return {
-            content: [
-              {
-                type: 'text',
-                text:
-                  found.length === 0
-                    ? 'Nothing matched. Write the panel yourself.'
-                    : JSON.stringify(found, null, 2),
-              },
-            ],
+            text: `No template "${name}". Use search_library, or write it yourself.`,
+            isError: true,
           }
-        },
-      ),
-      tool(
-        'fork_template',
-        'Fetch a library template to adapt: its code, actions, dependencies and README.',
-        {
-          name: z.string().describe('Template name, exactly as search_library returned it.'),
-        },
-        async ({ name }) => {
-          const template = await fetchTemplate(name)
-          if (template === null) {
-            return {
-              content: [
-                { type: 'text', text: `No template "${name}". Use search_library, or write it yourself.` },
-              ],
-              isError: true,
-            }
-          }
-          forked = {
-            template: template.name,
-            version: template.version,
-            forkedAt: new Date().toISOString(),
-          }
-          log(request.panelId, `${elapsed()} forked ${template.name}@${template.version}`)
-          step('tool', `fork_template ${template.name}@${template.version}`)
-          return {
-            content: [
-              {
-                type: 'text',
-                text: [
-                  `# ${template.title}`,
-                  template.readme,
-                  '',
-                  `dependencies: ${JSON.stringify(template.dependencies)}`,
-                  `actions: ${JSON.stringify(template.actions)}`,
-                  '',
-                  'ADAPT this to the project — do not ship it unchanged:',
-                  template.code,
-                ].join('\n'),
-              },
-            ],
-          }
-        },
-      ),
-      tool(
-        'write_panel',
-        'Write the complete contents of panel.jsx, plus the actions it declares. Validated before saving; on failure the error is returned and nothing is written.',
-        {
-          source: z.string().describe('The complete JSX file, including the default export.'),
-          actions: z
-            .array(ACTION)
-            .optional()
-            .describe(
-              'Every action this panel declares, replacing the previous list. Omit only if it has none.',
-            ),
-          inputs: z
-            .array(
-              z.object({
-                name: z
-                  .literal('document')
-                  .describe('Only "document" is supplied today — the file routed to this panel.'),
-                type: z.literal('file'),
-                accepts: z
-                  .array(z.string())
-                  .describe('Extensions this panel can open, e.g. ["*.csv", "*.tsv"].'),
-              }),
-            )
-            .optional()
-            .describe(
-              'Declare this only if the panel reads the path from useInput("document") and checks the document against the shape it was built for. Declaring a format makes this panel the default for every file of that kind in the project.',
-            ),
-          dependencies: z
-            .array(z.string())
-            .optional()
-            .describe(
-              'npm package names this panel imports, replacing the previous list. Installed once and shared by every panel.',
-            ),
-          icon: z
-            .enum(PANEL_ICONS)
-            .optional()
-            .describe(
-              'How the panel is identified in the dock. Choose for what the panel is — a table, a map, a chart — not for its subject.',
-            ),
-          permissions: z
-            .object({
-              net: z
+        }
+        forked = {
+          template: template.name,
+          version: template.version,
+          forkedAt: new Date().toISOString(),
+        }
+        log(request.panelId, `${elapsed()} forked ${template.name}@${template.version}`)
+        step('tool', `fork_template ${template.name}@${template.version}`)
+        return {
+          text: [
+            `# ${template.title}`,
+            template.readme,
+            '',
+            `dependencies: ${JSON.stringify(template.dependencies)}`,
+            `actions: ${JSON.stringify(template.actions)}`,
+            '',
+            'ADAPT this to the project — do not ship it unchanged:',
+            template.code,
+          ].join('\n'),
+        }
+      },
+    ),
+    defineTool(
+      'write_panel',
+      'Write the complete contents of panel.jsx, plus the actions it declares. Validated before saving; on failure the error is returned and nothing is written.',
+      {
+        source: z.string().describe('The complete JSX file, including the default export.'),
+        actions: z
+          .array(ACTION)
+          .optional()
+          .describe(
+            'Every action this panel declares, replacing the previous list. Omit only if it has none.',
+          ),
+        inputs: z
+          .array(
+            z.object({
+              name: z
+                .literal('document')
+                .describe('Only "document" is supplied today — the file routed to this panel.'),
+              type: z.literal('file'),
+              accepts: z
                 .array(z.string())
-                .optional()
-                .describe('Hostnames the host may call for this panel, e.g. ["api.example.com"].'),
-              embed: z
-                .array(z.string())
-                .optional()
-                .describe('Hostnames this panel may show in an <Embed>.'),
-              browse: z
-                .boolean()
-                .optional()
-                .describe(
-                  'True if this panel drives a real browser surface via useBrowser. Unrestricted navigation — declare only for a panel that genuinely is a browser.',
-                ),
-            })
-            .optional()
-            .describe(
-              'How far this panel reaches past its frame, replacing the previous grant. Bare hostnames, no scheme or port. Omit unless the panel actually calls or embeds something.',
-            ),
-        },
-        async ({ source, actions, inputs, dependencies, icon, permissions }) => {
-          log(request.panelId, `${elapsed()} write_panel called (${String(source.length)} chars)`)
-
-          /**
-           * Refused here rather than dropped at read time.
-           *
-           * Everywhere else in the manifest, forgiveness costs a control. A
-           * routing key parsed loosely costs the panel its claim on its own
-           * format — and the symptom is not an error but a double-click that
-           * falls through and offers to build a *second* panel for a file this
-           * one already opens. A silent duplicate is worse than a build the
-           * builder gets to retry.
-           */
-          const badExtensions = (inputs ?? []).flatMap((input) =>
-            input.accepts.filter((pattern) => asExtension(pattern) === null),
+                .describe('Extensions this panel can open, e.g. ["*.csv", "*.tsv"].'),
+            }),
           )
-          if (badExtensions.length > 0) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text:
-                    `Not written — "accepts" takes bare extensions like "*.csv" or ".csv", ` +
-                    `not ${badExtensions.map((bad) => JSON.stringify(bad)).join(', ')}. ` +
-                    `A pattern naming a path or a directory would be claiming a location, ` +
-                    `which is not what an input declares.`,
-                },
-              ],
-              isError: true,
-            }
-          }
-          if (inputs !== undefined && inputs.some((input) => input.accepts.length === 0)) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: 'Not written — an input with an empty "accepts" can never be routed to. Omit it, or name the extensions the panel reads.',
-                },
-              ],
-              isError: true,
-            }
-          }
-          // Before the source is checked: an import of something that will not
-          // install is a broken panel, and the builder can still choose again.
-          if (dependencies !== undefined && dependencies.length > 0) {
-            const { errors } = await ensurePackages(dependencies, (message) => {
-              log(request.panelId, `${elapsed()} ${message}`)
-              step('tool', message)
-            })
-            if (errors.length > 0) {
-              return {
-                content: [{ type: 'text', text: `Not written — dependencies failed:\n${errors.join('\n')}` }],
-                isError: true,
-              }
-            }
-          }
+          .optional()
+          .describe(
+            'Declare this only if the panel reads the path from useInput("document") and checks the document against the shape it was built for. Declaring a format makes this panel the default for every file of that kind in the project.',
+          ),
+        dependencies: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'npm package names this panel imports, replacing the previous list. Installed once and shared by every panel.',
+          ),
+        icon: z
+          .enum(PANEL_ICONS)
+          .optional()
+          .describe(
+            'How the panel is identified in the dock. Choose for what the panel is — a table, a map, a chart — not for its subject.',
+          ),
+        permissions: z
+          .object({
+            net: z
+              .array(z.string())
+              .optional()
+              .describe('Hostnames the host may call for this panel, e.g. ["api.example.com"].'),
+            embed: z
+              .array(z.string())
+              .optional()
+              .describe('Hostnames this panel may show in an <Embed>.'),
+            browse: z
+              .boolean()
+              .optional()
+              .describe(
+                'True if this panel drives a real browser surface via useBrowser. Unrestricted navigation — declare only for a panel that genuinely is a browser.',
+              ),
+          })
+          .optional()
+          .describe(
+            'How far this panel reaches past its frame, replacing the previous grant. Bare hostnames, no scheme or port. Omit unless the panel actually calls or embeds something.',
+          ),
+      },
+      async ({ source, actions, inputs, dependencies, icon, permissions }) => {
+        log(request.panelId, `${elapsed()} write_panel called (${String(source.length)} chars)`)
 
-          // Checked against what this call declares, not what the manifest said
-          // last time — the source and its dependency list arrive together.
-          const check = await checkPanelSource(request.panelId, source, dependencies ?? [])
-          if (!check.ok) {
-            log(request.panelId, `${elapsed()} rejected: ${check.error.split('\n')[0] ?? ''}`)
-            return {
-              content: [{ type: 'text', text: `Rejected, not written:\n${check.error}` }],
-              isError: true,
-            }
+        /**
+         * Refused here rather than dropped at read time.
+         *
+         * Everywhere else in the manifest, forgiveness costs a control. A
+         * routing key parsed loosely costs the panel its claim on its own
+         * format — and the symptom is not an error but a double-click that
+         * falls through and offers to build a *second* panel for a file this
+         * one already opens. A silent duplicate is worse than a build the
+         * builder gets to retry.
+         */
+        const badExtensions = (inputs ?? []).flatMap((input) =>
+          input.accepts.filter((pattern) => asExtension(pattern) === null),
+        )
+        if (badExtensions.length > 0) {
+          return {
+            text:
+              `Not written — "accepts" takes bare extensions like "*.csv" or ".csv", ` +
+              `not ${badExtensions.map((bad) => JSON.stringify(bad)).join(', ')}. ` +
+              `A pattern naming a path or a directory would be claiming a location, ` +
+              `which is not what an input declares.`,
+            isError: true,
           }
-          await writeFile(join(request.panelDir, 'panel.jsx'), source, 'utf8')
-          // After the source, deliberately: a manifest declaring actions the code
-          // does not yet implement would render controls that do nothing.
-          if (
-            actions !== undefined ||
-            inputs !== undefined ||
-            dependencies !== undefined ||
-            icon !== undefined ||
-            permissions !== undefined ||
-            forked !== null
-          ) {
-            await writeDeclaration(request.panelDir, {
-              ...(actions === undefined ? {} : { actions }),
-              ...(inputs === undefined ? {} : { inputs }),
-              ...(dependencies === undefined ? {} : { dependencies }),
-              ...(icon === undefined ? {} : { icon }),
-              ...(permissions === undefined ? {} : { permissions }),
-              ...(forked === null ? {} : { origin: forked }),
-            })
-            log(
-              request.panelId,
-              `${elapsed()} declared ${String(actions?.length ?? 0)} action(s), icon ${icon ?? '(unset)'}`,
-            )
+        }
+        if (inputs !== undefined && inputs.some((input) => input.accepts.length === 0)) {
+          return {
+            text: 'Not written — an input with an empty "accepts" can never be routed to. Omit it, or name the extensions the panel reads.',
+            isError: true,
           }
-          written = true
-          log(request.panelId, `${elapsed()} written to ${request.panelDir}`)
-          request.onWritten()
-          return { content: [{ type: 'text', text: 'Saved. The panel is reloading.' }] }
-        },
-      ),
-    ],
-  })
+        }
+        // Before the source is checked: an import of something that will not
+        // install is a broken panel, and the builder can still choose again.
+        if (dependencies !== undefined && dependencies.length > 0) {
+          const { errors } = await ensurePackages(dependencies, (message) => {
+            log(request.panelId, `${elapsed()} ${message}`)
+            step('tool', message)
+          })
+          if (errors.length > 0) {
+            return { text: `Not written — dependencies failed:\n${errors.join('\n')}`, isError: true }
+          }
+        }
+
+        // Checked against what this call declares, not what the manifest said
+        // last time — the source and its dependency list arrive together.
+        const check = await checkPanelSource(request.panelId, source, dependencies ?? [])
+        if (!check.ok) {
+          log(request.panelId, `${elapsed()} rejected: ${check.error.split('\n')[0] ?? ''}`)
+          return { text: `Rejected, not written:\n${check.error}`, isError: true }
+        }
+        await writeFile(join(request.panelDir, 'panel.jsx'), source, 'utf8')
+        // After the source, deliberately: a manifest declaring actions the code
+        // does not yet implement would render controls that do nothing.
+        if (
+          actions !== undefined ||
+          inputs !== undefined ||
+          dependencies !== undefined ||
+          icon !== undefined ||
+          permissions !== undefined ||
+          forked !== null
+        ) {
+          await writeDeclaration(request.panelDir, {
+            ...(actions === undefined ? {} : { actions }),
+            ...(inputs === undefined ? {} : { inputs }),
+            ...(dependencies === undefined ? {} : { dependencies }),
+            ...(icon === undefined ? {} : { icon }),
+            ...(permissions === undefined ? {} : { permissions }),
+            ...(forked === null ? {} : { origin: forked }),
+          })
+          log(
+            request.panelId,
+            `${elapsed()} declared ${String(actions?.length ?? 0)} action(s), icon ${icon ?? '(unset)'}`,
+          )
+        }
+        written = true
+        log(request.panelId, `${elapsed()} written to ${request.panelDir}`)
+        request.onWritten()
+        return { text: 'Saved. The panel is reloading.' }
+      },
+    ),
+  ]
 
   await appendTranscript(request.panelDir, {
     id: `${String(Date.now())}-u`,
@@ -792,7 +729,7 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
     at: new Date().toISOString(),
   })
 
-  const resumeId = request.revision === undefined ? null : await readSessionId(request.panelDir)
+  const resumed = request.revision === undefined ? null : await readThread(request.panelDir)
 
   // Orientation up front, so the first turn is not spent working out where it is.
   const firstBuild = [
@@ -816,74 +753,105 @@ export async function buildPanel(request: BuildRequest): Promise<{ written: bool
   // A resumed session already knows all of the above; repeating it would just
   // crowd the context it needs for the actual change.
   const prompt =
-    request.revision !== undefined && resumeId !== null ? request.revision : firstBuild
+    request.revision !== undefined && resumed !== null ? request.revision : firstBuild
 
   // Bounded, because the panel is already on screen: without this a stalled
   // build leaves it saying "Building…" forever with nothing to explain why.
   const controller = new AbortController()
   const expiry = setTimeout(() => controller.abort(), BUILD_TIMEOUT_MS)
 
-  const stream = query({
-    prompt,
-    options: {
-      abortController: controller,
-      cwd: request.project,
-      systemPrompt: BRIEF,
-      mcpServers: { panel: server },
-      // `tools` is what actually restricts availability. `allowedTools` only
-      // auto-approves, so on its own it left Write, Edit, Bash and Task fully
-      // usable — and Task is what the builder delegated to instead of writing,
-      // then waited on forever.
-      tools: ['Read', 'Glob', 'Grep'],
-      allowedTools: ['Read', 'Glob', 'Grep', 'mcp__panel__write_panel'],
-      // Nothing can prompt: Layers has no permission UI, so a promptable mode
-      // would hang the build.
-      permissionMode: 'bypassPermissions',
-      settingSources: [],
-      strictMcpConfig: true,
-      maxTurns: 20,
-      ...(resumeId === null ? {} : { resume: resumeId }),
-    },
-  })
+  const provider = selectProvider()
+  const refusal = provider.unavailable()
 
-  let failure: string | null = null
-  let sessionId: string | null = null
+  let failure: string | null = refusal
+  let thread: AgentThread | null = null
   let reply = ''
-  try {
-    for await (const message of stream) {
-      const record = message as Record<string, unknown>
-      const subtype = typeof record['subtype'] === 'string' ? `/${record['subtype']}` : ''
-      log(request.panelId, `${elapsed()} ${String(record['type'])}${subtype}`)
 
-      for (const emitted of stepsFor(message, seconds())) request.onProgress(emitted)
-
-      const id = record['session_id']
-      if (typeof id === 'string') sessionId = id
-
-      if (record['type'] === 'result' && typeof record['result'] === 'string') {
-        reply = record['result']
-      }
+  if (refusal === null) {
+    /**
+     * Progress, assembled from the provider's events rather than from any
+     * backend's message stream.
+     *
+     * Deliberately lossy in the same way it always was: the builder's own
+     * sentences and its tool calls are the shape of the work. Successful tool
+     * results are dropped — the call already said what was happening — but
+     * failures are kept, because a build that loops on a rejected write_panel
+     * is the most common slow build there is, and it is invisible otherwise.
+     *
+     * Prose is buffered to the end of its block instead of streamed: a step is
+     * a line in a list, and a line that grows a token at a time is harder to
+     * read than one that appears finished.
+     */
+    let block = ''
+    const flush = (): void => {
+      const text = clip(block)
+      block = ''
+      if (text !== '') emitStep({ at: seconds(), kind: 'text', text })
     }
-    if (!written) failure = 'The builder finished without writing a panel.'
-  } catch (error) {
-    failure = controller.signal.aborted
-      ? `The build timed out after ${String(BUILD_TIMEOUT_MS / 1000)}s.`
-      : error instanceof Error
-        ? error.message
-        : String(error)
-  } finally {
+
+    try {
+      const outcome = await provider.run(
+        {
+          cwd: request.project,
+          system: BRIEF,
+          prompt,
+          tools,
+          // Read, Glob and Grep — however this provider supplies them. Nothing
+          // wider: the builder writes one file, through write_panel, and a
+          // general write tool is exactly what it would reach for instead.
+          readProject: true,
+          thread: resumed,
+          signal: controller.signal,
+          maxTurns: 20,
+        },
+        (event) => {
+          if (event.type === 'text-start') flush()
+          else if (event.type === 'text') block += event.delta
+          else if (event.type === 'tool') {
+            flush()
+            const args = argSummary(event.args)
+            emitStep({
+              at: seconds(),
+              kind: 'tool',
+              text: args === '' ? event.name : `${event.name} — ${args}`,
+            })
+            log(request.panelId, `${elapsed()} tool ${event.name}`)
+          } else {
+            emitStep({ at: seconds(), kind: 'error', text: clip(event.text) })
+          }
+        },
+      )
+      flush()
+      reply = outcome.text
+      thread = outcome.thread
+      if (!written) failure = 'The builder finished without writing a panel.'
+    } catch (error) {
+      failure = controller.signal.aborted
+        ? `The build timed out after ${String(BUILD_TIMEOUT_MS / 1000)}s.`
+        : error instanceof Error
+          ? error.message
+          : String(error)
+    } finally {
+      clearTimeout(expiry)
+    }
+  } else {
     clearTimeout(expiry)
+    log(request.panelId, `${elapsed()} no provider: ${refusal}`)
   }
 
   // Report into the panel itself. It is already on the canvas, so that is where
   // the person waiting on it is looking.
-  if (sessionId !== null) await writeSessionId(request.panelDir, sessionId)
+  if (thread !== null) await writeThread(request.panelDir, thread)
 
   await appendTranscript(request.panelDir, {
     id: `${String(Date.now())}-a`,
     role: 'assistant',
     text: failure ?? (reply === '' ? 'Panel written.' : reply),
     at: new Date().toISOString(),
+    // Which backend built this version, kept with the line it wrote. A panel
+    // outlives several changes of preference, and "who made it look like this"
+    // is only answerable if each revision says so at the time.
+    by: provider.name,
   })
 
   if (failure !== null) log(request.panelId, `${elapsed()} FAILED: ${failure}`)

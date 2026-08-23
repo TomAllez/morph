@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { Markdown } from '@/components/Markdown'
+import { ProviderMark } from '@/components/ProviderMark'
 import type { StoredMessage } from '@shared/conversation'
+import { PROVIDER_LABELS, type ProviderName } from '@shared/provider'
 
 /** How close to the bottom still counts as "following along". */
 const STICK_THRESHOLD_PX = 48
@@ -14,13 +16,50 @@ function bubble(role: StoredMessage['role']): string {
   const shared = 'rounded-2xl border border-border px-4 py-2 text-sm leading-6'
   return role === 'user'
     ? `${shared} max-w-[85%] self-end bg-selection`
-    : `${shared} max-w-[92%] self-start bg-raised`
+    : `${shared} min-w-0 bg-raised`
+}
+
+/**
+ * A reply wears the mark of whoever wrote it, in the gutter beside the bubble.
+ *
+ * Beside rather than inside, because it is not part of what was said, and per
+ * message rather than once at the top, because the provider can change halfway
+ * through a thread — after which a single heading would be quietly wrong about
+ * everything above it. Nothing else marks a reply: the marks are small, they
+ * repeat, and a name spelled out on every bubble would read as an argument
+ * about tooling rather than a conversation.
+ */
+function Reply({
+  by,
+  children,
+}: {
+  readonly by: ProviderName | undefined
+  readonly children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="flex max-w-[92%] items-start gap-2 self-start">
+      {by === undefined ? (
+        // A thread from before provenance was recorded. The gutter is still
+        // held, so old and new replies line up rather than stepping sideways.
+        <span className="w-[14px] shrink-0" aria-hidden />
+      ) : (
+        <span className="mt-3 shrink-0" title={PROVIDER_LABELS[by]}>
+          <ProviderMark provider={by} labelled />
+        </span>
+      )}
+      {children}
+    </div>
+  )
 }
 
 interface ConversationProps {
   readonly messages: readonly StoredMessage[]
-  /** The reply currently arriving, if any. Not yet part of the thread. */
-  readonly streaming: string | null
+  /**
+   * The reply currently arriving, if any. Not yet part of the thread — and
+   * carrying who is writing it, so it is marked the same way it will be once it
+   * lands rather than acquiring its mark at the end.
+   */
+  readonly streaming: { readonly text: string; readonly by: ProviderName } | null
   /** Recede: veil upward from the composer, and stop taking the pointer. */
   readonly dimmed: boolean
   /** Wraps only the messages, so the layout engine can reserve exactly that. */
@@ -81,25 +120,31 @@ export function Conversation({
           data-chat
           className={`flex flex-col gap-3 ${dimmed ? 'pointer-events-none' : 'pointer-events-auto'}`}
         >
-          {messages.map((message) => (
-            <div key={message.id} className={bubble(message.role)}>
-              {message.role === 'user' ? (
-                // Left verbatim: what you typed is not a document to reformat.
+          {messages.map((message) =>
+            message.role === 'user' ? (
+              <div key={message.id} className={bubble('user')}>
+                {/* Left verbatim: what you typed is not a document to reformat. */}
                 <p className="whitespace-pre-wrap">{message.text}</p>
-              ) : (
-                <Markdown>{message.text}</Markdown>
-              )}
-            </div>
-          ))}
+              </div>
+            ) : (
+              <Reply key={message.id} by={message.by}>
+                <div className={bubble('assistant')}>
+                  <Markdown>{message.text}</Markdown>
+                </div>
+              </Reply>
+            ),
+          )}
           {streaming !== null && (
-            <div className={bubble('assistant')}>
-              {streaming === '' ? (
-                <p className="text-muted">Thinking…</p>
-              ) : (
-                // Partial markdown renders fine — whatever parses so far is shown.
-                <Markdown>{streaming}</Markdown>
-              )}
-            </div>
+            <Reply by={streaming.by}>
+              <div className={bubble('assistant')}>
+                {streaming.text === '' ? (
+                  <p className="text-muted">Thinking…</p>
+                ) : (
+                  // Partial markdown renders fine — whatever parses so far is shown.
+                  <Markdown>{streaming.text}</Markdown>
+                )}
+              </div>
+            </Reply>
           )}
         </div>
       </div>

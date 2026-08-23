@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { AGENT_CHANNELS, type AgentEvent } from '../shared/agent'
 import { PANEL_CHANNELS } from '../shared/panel'
-import { runTurn, type AgentActions } from './agentClaudeCode'
+import { runTurn, type AgentActions } from './conversationAgent'
+import type { AgentThread } from './providers'
 import { submitTemplate } from './library'
 import { briefText, buildPanel } from './panelBuilder'
 import { listPanels } from './panelCatalog'
 import { BUILDING_PLACEHOLDER, createPanel, panelCalls, panelDirectory } from './panelRuntime'
-import { readTranscript } from './panelTranscript'
+import { readSteps, readTranscript } from './panelTranscript'
 import { loadLayout, workspacePaths } from './workspace'
 
 /**
@@ -25,12 +26,20 @@ async function openPanelIds(project: string): Promise<Set<string>> {
 }
 
 /**
- * Session bookkeeping and IPC. Provider-agnostic on purpose: the only import
- * from a backend is `runTurn`, and that is the seam a second provider replaces.
+ * Session bookkeeping and IPC. Provider-agnostic on purpose: it holds threads
+ * without knowing what is in one, and which backend produced it is settled in
+ * `providers/` (DESIGN §11).
  */
 
-/** One conversation per project, resumed across turns. */
-const sessions = new Map<string, string>()
+/**
+ * One conversation per project, resumed across turns.
+ *
+ * The value is whatever the provider handed back last time — a session id, a
+ * message history — and is never inspected here. A thread from a provider the
+ * user has since switched away from is ignored rather than migrated: the new
+ * backend starts a new conversation, which is the honest outcome.
+ */
+const sessions = new Map<string, AgentThread>()
 
 /** At most one turn in flight per project — a second send cancels the first. */
 const inFlight = new Map<string, AbortController>()
@@ -180,14 +189,14 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null): void {
         turnId,
         prompt,
         cwd: project,
-        resumeSessionId: sessions.get(project) ?? null,
+        thread: sessions.get(project) ?? null,
         signal: controller.signal,
       },
       emit,
       actions,
     )
-      .then(({ sessionId }) => {
-        if (sessionId !== null) sessions.set(project, sessionId)
+      .then(({ thread }) => {
+        if (thread !== null) sessions.set(project, thread)
       })
       .finally(() => {
         if (inFlight.get(project) === controller) inFlight.delete(project)
@@ -214,6 +223,18 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null): void {
       throw new Error('project and id must be strings')
     }
     return readTranscript(panelDirectory(project, id))
+  })
+
+  /**
+   * What the builder did, read back from disk. Separate from the transcript
+   * because they answer different questions — what was said, and what was done
+   * — and because only one of them is replaced by the next build.
+   */
+  ipcMain.handle(PANEL_CHANNELS.steps, async (_event, project: unknown, id: unknown) => {
+    if (typeof project !== 'string' || typeof id !== 'string') {
+      throw new Error('project and id must be strings')
+    }
+    return readSteps(panelDirectory(project, id))
   })
 
   ipcMain.handle(AGENT_CHANNELS.cancel, (_event, project: unknown) => {

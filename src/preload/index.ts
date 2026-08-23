@@ -66,6 +66,8 @@ const bridge: LayersBridge = {
   settings: {
     get: () => invoke(SETTINGS_CHANNELS.get),
     setTheme: (theme) => invoke(SETTINGS_CHANNELS.setTheme, theme),
+    setProvider: (choice) => invoke(SETTINGS_CHANNELS.setProvider, choice),
+    setApiKey: (provider, key) => invoke(SETTINGS_CHANNELS.setApiKey, provider, key),
   },
   panels: {
     setProject: (projectPath) => invoke(PANEL_CHANNELS.setProject, projectPath),
@@ -74,6 +76,7 @@ const bridge: LayersBridge = {
     revise: (projectPath, id, instruction) =>
       invoke(PANEL_CHANNELS.revise, projectPath, id, instruction),
     transcript: (projectPath, id) => invoke(PANEL_CHANNELS.transcript, projectPath, id),
+    buildSteps: (projectPath, id) => invoke(PANEL_CHANNELS.steps, projectPath, id),
     manifest: (id) => invoke(PANEL_CHANNELS.manifest, id),
     accept: (id) => invoke(PANEL_CHANNELS.accept, id),
     rollback: (id) => invoke(PANEL_CHANNELS.rollback, id),

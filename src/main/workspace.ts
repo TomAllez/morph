@@ -60,12 +60,21 @@ export const workspacePaths = {
  * The tools you build are shared; the session you had is not. Panels and layouts
  * are meant to be committed — that is the point of authoring them in-project —
  * while conversation and per-panel runtime state are local to one machine.
+ *
+ * `transcript.jsonl` and `session.json` are on the local side, which §10 always
+ * said and this list did not. `session.json` in particular stopped being a
+ * pointer when a second provider arrived: for a backend with no session of its
+ * own it holds the entire build conversation, which is captured data by any
+ * reading of §3 and not something to push to a team repo.
  */
 const GITIGNORE = `# Local to this machine. Panels and layouts are meant to be committed;
 # your conversation and per-panel runtime state are not.
 conversation/
 panels/*/state.json
 panels/*/log.jsonl
+panels/*/steps.jsonl
+panels/*/transcript.jsonl
+panels/*/session.json
 `
 
 async function exists(target: string): Promise<boolean> {
@@ -96,10 +105,33 @@ export async function scaffold(project: string): Promise<void> {
     await writeFile(manifest, `${JSON.stringify(body, null, 2)}\n`, 'utf8')
   }
 
-  const gitignore = workspacePaths.gitignore(project)
-  if (!(await exists(gitignore))) {
-    await writeFile(gitignore, GITIGNORE, 'utf8')
+  await ensureGitignore(workspacePaths.gitignore(project))
+}
+
+/**
+ * The ignore list, kept current without overwriting it.
+ *
+ * A project scaffolded before a new machine-local file existed would otherwise
+ * never learn to ignore it — and the failure is silent and in the wrong
+ * direction: someone commits their build steps and finds out from a diff. So
+ * missing lines are appended and everything already there is left alone,
+ * including whatever the user added.
+ */
+async function ensureGitignore(path: string): Promise<void> {
+  let existing: string
+  try {
+    existing = await readFile(path, 'utf8')
+  } catch {
+    await writeFile(path, GITIGNORE, 'utf8')
+    return
   }
+  const present = new Set(existing.split('\n').map((line) => line.trim()))
+  const missing = GITIGNORE.split('\n').filter(
+    (line) => line !== '' && !line.startsWith('#') && !present.has(line),
+  )
+  if (missing.length === 0) return
+  const separator = existing === '' || existing.endsWith('\n') ? '' : '\n'
+  await writeFile(path, `${existing}${separator}${missing.join('\n')}\n`, 'utf8')
 }
 
 /* ---------------------------------------------------------- conversation -- */

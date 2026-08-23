@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Composer } from '@/components/Composer'
+import { ProviderMark } from '@/components/ProviderMark'
 import { formatBytes, type AttachedFile } from '@shared/files'
 import type { Project } from '@shared/project'
+import { PROVIDER_LABELS, type ProviderName } from '@shared/provider'
 
 interface ChatProps {
   readonly project: Project
@@ -28,6 +30,10 @@ interface ChatProps {
   /** False when the thread is already empty — nothing to end. */
   readonly canStartNew: boolean
   readonly onStartNew: () => void
+  /** Who the next message reaches. Named beside the project, since both are
+   *  facts about where what you type is going. */
+  readonly provider: ProviderName
+  readonly onOpenSettings: () => void
 }
 
 export function Chat({
@@ -41,6 +47,8 @@ export function Chat({
   prefill,
   canStartNew,
   onStartNew,
+  provider,
+  onOpenSettings,
 }: ChatProps): React.JSX.Element {
   const [draft, setDraft] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
@@ -138,6 +146,20 @@ export function Chat({
           <span className="text-xs text-ink">{project.name}</span>
           <span className="truncate font-mono text-xs text-muted">{project.displayPath}</span>
           <div className="ml-auto flex shrink-0 items-baseline gap-2">
+            {/* Who you are talking to, next to where. A button because the only
+                thing anyone wants on seeing the wrong name here is to change it,
+                and the setting is otherwise three keystrokes and a slash away. */}
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title={`Answering as ${PROVIDER_LABELS[provider]} — click to change`}
+              aria-label={`Agent: ${PROVIDER_LABELS[provider]}. Open settings`}
+              className="flex items-center gap-1.5 self-center rounded border border-transparent
+                         px-1 py-0.5 text-[10px] text-muted hover:border-border hover:text-ink"
+            >
+              <ProviderMark provider={provider} size={12} />
+              {PROVIDER_LABELS[provider]}
+            </button>
             {busy && <span className="text-xs text-muted">esc to stop</span>}
             {/* Only once there is a conversation to end. Sits beside the project
                 because that is what it is scoped to: the thread goes, the panels

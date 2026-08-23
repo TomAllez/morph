@@ -29,6 +29,7 @@ import {
   type Wiring,
 } from '@shared/wiring'
 import type { AgentEvent } from '@shared/agent'
+import { DEFAULT_AGENT_SETTINGS, type ProviderName } from '@shared/provider'
 import type { StoredMessage } from '@shared/conversation'
 import { LAYOUT_SCHEMA_VERSION, type PanelPlacement } from '@shared/layout'
 import type {
@@ -119,13 +120,29 @@ export function App(): React.JSX.Element {
   const [revising, setRevising] = useState<Readonly<Record<string, boolean>>>({})
   // The turn in flight. Kept out of `messages` so a cancelled or failed reply
   // never reaches the persisted thread.
-  const [streaming, setStreaming] = useState<{ turnId: string; text: string } | null>(null)
+  const [streaming, setStreaming] = useState<
+    { turnId: string; text: string; by: ProviderName } | null
+  >(null)
+  /**
+   * Who answers the next message.
+   *
+   * Held in the shell because three surfaces show it — the composer, a panel's
+   * Edit control, and a reply as it streams — and all three mean the same thing
+   * by it: the backend a message sent *now* would reach. What each finished
+   * message says is a different fact, kept on the message itself.
+   */
+  const [provider, setProvider] = useState<ProviderName>(DEFAULT_AGENT_SETTINGS.provider)
   const [versions, setVersions] = useState<Readonly<Record<string, number>>>({})
   const [status, setStatus] = useState<Readonly<Record<string, PanelStatus>>>({})
   const [manifests, setManifests] = useState<Readonly<Record<string, PanelManifest>>>({})
   const [buildSteps, setBuildSteps] = useState<Readonly<Record<string, readonly BuildStep[]>>>(
     {},
   )
+  // The last build's steps as recorded on disk, for the panel being talked to.
+  // Kept apart from the live stream rather than merged into it: `isBuilding`
+  // reads that stream, and a build that died with the app would otherwise leave
+  // a panel saying "Building…" with nothing left to finish it.
+  const [recordedSteps, setRecordedSteps] = useState<readonly BuildStep[]>([])
 
   // Read by the agent event handler, which is subscribed once and must not
   // close over a stale project — and must not reach for it through a state
@@ -135,7 +152,7 @@ export function App(): React.JSX.Element {
 
   // The turn in flight, for the same reason: read by handlers that must not be
   // rebuilt on every streamed token.
-  const streamingRef = useRef<{ turnId: string; text: string } | null>(null)
+  const streamingRef = useRef<{ turnId: string; text: string; by: ProviderName } | null>(null)
   streamingRef.current = streaming
 
   /**
@@ -322,6 +339,13 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener('resize', onResize)
   }, [measure])
 
+  // The preference as it stands, once, at startup. After this the shell learns
+  // it from the two things that can change it: the settings dialog, and a turn
+  // reporting who actually ran.
+  useEffect(() => {
+    void window.layers.settings.get().then((settings) => setProvider(settings.agent.provider))
+  }, [])
+
   useEffect(() => {
     return window.layers.agent.onEvent((event: AgentEvent) => {
       // A stray bubble arriving in the conversation you just started is exactly
@@ -332,7 +356,11 @@ export function App(): React.JSX.Element {
       }
 
       if (event.type === 'started') {
-        setStreaming({ turnId: event.turnId, text: '' })
+        setStreaming({ turnId: event.turnId, text: '', by: event.provider })
+        // The turn is the authority on this, not the preference we last read:
+        // `LAYERS_PROVIDER` overrides the setting, so the only way to be sure
+        // who is answering is to be told by the thing that answered.
+        setProvider(event.provider)
         return
       }
       if (event.type === 'text') {
@@ -355,6 +383,7 @@ export function App(): React.JSX.Element {
         role: 'assistant',
         text,
         at: new Date().toISOString(),
+        by: event.provider,
       }
       setMessages((previous) => [...previous, message])
       const open = projectRef.current
@@ -673,21 +702,45 @@ export function App(): React.JSX.Element {
     handleDrop(files).catch(reportAttachFailure)
   })
 
-  // The panel's own build conversation, reloaded whenever it rebuilds.
+  // The panel's own build conversation, reloaded whenever it rebuilds. Both
+  // halves of it: what was said, and what the builder did on the way.
   useEffect(() => {
     const open = projectRef.current
     if (open === null || talkingTo === null) {
       setPanelThread([])
+      setRecordedSteps([])
       return
     }
     let cancelled = false
     void window.layers.panels.transcript(open.path, talkingTo).then((thread) => {
       if (!cancelled) setPanelThread(thread)
     })
+    void window.layers.panels.buildSteps(open.path, talkingTo).then((steps) => {
+      if (!cancelled) setRecordedSteps(steps)
+    })
     return () => {
       cancelled = true
     }
   }, [talkingTo, versions])
+
+  /**
+   * The steps to show for the panel being talked to.
+   *
+   * A reload empties the live stream but not the file, so the two are joined
+   * rather than chosen between. A live stream that contains its own `start` is
+   * a build watched from the beginning and stands alone; one without it means
+   * this window joined a build already in progress, and the earlier lines are
+   * the ones on disk.
+   */
+  const shownSteps = useCallback(
+    (id: string): readonly BuildStep[] => {
+      const live = buildSteps[id] ?? []
+      if (live.some((step) => step.kind === 'start')) return live
+      if (id !== talkingTo) return live
+      return live.length === 0 ? recordedSteps : [...recordedSteps, ...live]
+    },
+    [buildSteps, recordedSteps, talkingTo],
+  )
 
   const handleRevise = useCallback((id: string, instruction: string) => {
     const open = projectRef.current
@@ -704,13 +757,15 @@ export function App(): React.JSX.Element {
     void window.layers.panels.revise(open.path, id, instruction)
   }, [])
 
-  const handleTalk = useCallback(
-    (id: string) => {
-      setTalkingTo((current) => (current === id ? null : id))
-      wakeChat()
-    },
-    [wakeChat],
-  )
+  /**
+   * Deliberately does not wake the conversation. Talking to a panel happens in
+   * the panel's own overlay, so the main conversation has no part in it —
+   * reaching for Edit is a click on the canvas, and the canvas is exactly where
+   * the conversation is meant to fade out of the way.
+   */
+  const handleTalk = useCallback((id: string) => {
+    setTalkingTo((current) => (current === id ? null : id))
+  }, [])
 
   const handleFrame = useCallback((next: PanelPlacement) => {
     setPanels((current) => current.map((panel) => (panel.id === next.id ? next : panel)))
@@ -873,7 +928,7 @@ export function App(): React.JSX.Element {
         above={
           <Conversation
             messages={messages}
-            streaming={streaming?.text ?? null}
+            streaming={streaming}
             dimmed={!chatAwake}
             contentRef={transcriptRef}
           />
@@ -908,7 +963,8 @@ export function App(): React.JSX.Element {
             talking={talkingTo === frame.id}
             thread={talkingTo === frame.id ? panelThread : []}
             building={isBuilding(frame.id)}
-            steps={buildSteps[frame.id] ?? []}
+            steps={shownSteps(frame.id)}
+            provider={provider}
             onFrame={handleFrame}
             onClose={handleClose}
             onTalk={handleTalk}
@@ -936,6 +992,8 @@ export function App(): React.JSX.Element {
           prefill={prefill}
           canStartNew={messages.length > 0}
           onStartNew={handleStartNew}
+          provider={provider}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       </Workspace>
       {/* After the workspace so it paints above panel frames, which are iframes
@@ -956,6 +1014,7 @@ export function App(): React.JSX.Element {
           panelCount={catalog.length}
           messageCount={messages.length}
           onDeleteData={handleDeleteData}
+          onAgentChange={setProvider}
           onClose={() => setSettingsOpen(false)}
         />
       )}

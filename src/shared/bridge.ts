@@ -33,6 +33,7 @@ export interface AgentBridge {
 }
 import type { WorkspaceLayout } from './layout'
 import type {
+  BuildStep,
   PanelCatalogEntry,
   PanelDescriptor,
   PanelHttpRequest,
@@ -42,12 +43,22 @@ import type {
   PanelManifest,
   PanelProgress,
 } from './panel'
-import type { Settings, ThemePreference } from './settings'
+import type { ProviderChoice, Settings, ThemePreference } from './settings'
+import type { ProviderName } from './provider'
 
 /** App-level preferences. They follow the user, not the project. */
 export interface SettingsBridge {
   get(): Promise<Settings>
   setTheme(theme: ThemePreference): Promise<Settings>
+  /** Which backend answers, and which model (DESIGN §11). */
+  setProvider(choice: ProviderChoice): Promise<Settings>
+  /**
+   * Store a provider's API key, or clear it with an empty string.
+   *
+   * One way only. The key goes to main and stays there; what comes back says
+   * whether one exists and where it was found, never what it is.
+   */
+  setApiKey(provider: ProviderName, key: string): Promise<Settings>
 }
 
 /** Creating, serving, and persisting panels (DESIGN §3). */
@@ -95,6 +106,11 @@ export interface PanelsBridge {
   revise(projectPath: string, id: string, instruction: string): Promise<void>
   /** That panel's own build conversation. */
   transcript(projectPath: string, id: string): Promise<readonly StoredMessage[]>
+  /**
+   * The last build's steps, as they were streamed. The live stream is the same
+   * lines; this is what is left of them after a reload.
+   */
+  buildSteps(projectPath: string, id: string): Promise<readonly BuildStep[]>
   /** Declared contract for a panel, re-read whenever its files change. */
   manifest(id: string): Promise<PanelManifest>
   /** Snapshot the running source; called once a version has actually mounted. */

@@ -314,6 +314,7 @@ export const PANEL_CHANNELS = {
   actionResult: 'panel:actionResult',
   revise: 'panel:revise',
   transcript: 'panel:transcript',
+  steps: 'panel:steps',
   setState: 'panel:setState',
   changed: 'panel:changed',
   created: 'panel:created',
@@ -346,12 +347,17 @@ export interface PanelLogEntry {
 }
 
 /**
- * One thing the builder did, streamed to the panel while it works.
+ * One thing the builder did, streamed to the panel while it works and written
+ * to `steps.jsonl` on the way past.
  *
- * Ephemeral on purpose: this is not the transcript. `transcript.jsonl` is the
- * durable record of what was asked and what came back, and filling it with
- * every Grep would bury that. These live in memory, are replaced by the next
- * build, and exist to answer one question — is it working or is it stuck?
+ * Still not the transcript. `transcript.jsonl` is the record of what was asked
+ * and what came back, and folding every Grep into it would bury that — so these
+ * are kept separately and replaced by the next build, one run's worth.
+ *
+ * They were held nowhere at all until a reload proved that wrong: the account
+ * of a build that *failed* is the thing you most want to read afterwards, and
+ * it was exactly what disappeared, leaving an instruction, an error and no
+ * evidence in between.
  *
  * `at` is seconds since the build started, which is what makes the answer
  * legible: a stall shows up as a gap between steps, not as a wall of text.

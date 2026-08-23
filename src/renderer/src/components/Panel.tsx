@@ -3,7 +3,9 @@ import { GRID, type PanelPlacement } from '@shared/layout'
 import type { BuildStep, PanelAction } from '@shared/panel'
 import { invokePanelAction } from '@/panelBus'
 import { PanelChat } from '@/components/PanelChat'
+import { ProviderMark } from '@/components/ProviderMark'
 import type { StoredMessage } from '@shared/conversation'
+import { PROVIDER_LABELS, type ProviderName } from '@shared/provider'
 import { DEFAULT_HINTS, snap } from '@/layout/engine'
 import { useBuildClock } from '@/useBuildClock'
 
@@ -17,6 +19,13 @@ interface PanelProps {
   readonly onClose: (id: string) => void
   /** Open this panel's build conversation, drawn over the frame. */
   readonly onTalk: (id: string) => void
+  /**
+   * Who would take the next instruction about this panel. On the control that
+   * starts that conversation, because that is the moment it matters — the
+   * builder you are about to reach is the one in force now, whoever built the
+   * version on screen.
+   */
+  readonly provider: ProviderName
   readonly talking: boolean
   readonly thread: readonly StoredMessage[]
   readonly building: boolean
@@ -39,6 +48,7 @@ export function Panel({
   thread,
   building,
   steps,
+  provider,
   onFrame,
   onClose,
   onTalk,
@@ -171,18 +181,20 @@ export function Panel({
                 </select>
               ),
             )}
+          {/* The mark rather than the word: it is the shortest way to say both
+              what the control does and who it reaches, and the header has other
+              things to spend its width on. The label stays "Edit" for anyone
+              reading it aloud or looking for it by name. */}
           <button
             type="button"
-            title="Talk to the builder that made this panel"
+            title={`Talk to the builder that made this panel (${PROVIDER_LABELS[provider]})`}
             aria-label={`Edit ${frame.title}`}
             onClick={() => onTalk(frame.id)}
-            className={`rounded border px-1.5 py-0.5 text-[10px] ${
-              talking
-                ? 'border-border-strong bg-selection text-ink'
-                : 'border-border text-muted hover:text-ink'
+            className={`flex items-center rounded border px-[3px] py-[2px] ${
+              talking ? 'border-border-strong bg-selection' : 'border-border hover:border-border-strong'
             }`}
           >
-            Edit
+            <ProviderMark provider={provider} size={12} />
           </button>
         </div>
         <button
@@ -207,6 +219,7 @@ export function Panel({
             thread={thread}
             busy={building}
             steps={steps}
+            provider={provider}
             onSend={(text) => onRevise(frame.id, text)}
             onClose={() => onTalk(frame.id)}
           />
